@@ -1,0 +1,91 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+SignalForge is a C++20 engine that ranks stocks and backtests the ranking using only what was known on each simulated day. The repository is named SignalAlert; the project, namespace, include directory and binary are all `signalforge`. The README holds the roadmap and its status. Keep both current when a milestone changes.
+
+## Commands
+
+```bash
+cmake --preset release -DSIGNALFORGE_WERROR=ON   # Presets: debug, release, sanitize
+cmake --build --preset release
+ctest --preset release
+
+# One test or group
+ctest --preset release -R '^reference\.eventful'
+./build/release/tests/signalforge_tests --gtest_filter='FutureScramble.*'
+
+# Run a backtest, then check it against the Python reference
+./build/release/signalforge backtest --out out/demo --days 750
+python3 reference/backtest.py out/demo
+
+# Import real data that is already in data/sharadar, then check it against SEC filings
+./build/release/signalforge import --from data/sharadar --out data/market
+python3 tools/check_sec_filings.py data/market data/sec
+
+# Format, as CI checks it
+git ls-files '*.cpp' '*.hpp' | xargs clang-format-18 -i
+```
+
+CI builds the `release` and `sanitize` presets with GCC 13 and Clang 18, with warnings as errors, and checks formatting with clang-format 18. Run `release`, `sanitize` and the formatter before pushing. The Clang sanitizer build also needs `libclang-rt-18-dev`. To change compiler, set `CC` and `CXX` and delete that preset's folder in `build/` first.
+
+Source and test files are listed by name in `CMakeLists.txt` and `tests/CMakeLists.txt`, so add new ones there.
+
+## Architecture
+
+```
+generate_synthetic_market or load_sharadar -> MarketData -> validate -> PointInTimeStore
+PointInTimeStore -> as_of(cutoff) -> MarketView -> Scorer -> run_backtest -> CSV files
+CSV files -> reference/backtest.py repeats the run and compares
+```
+
+- **`models.hpp`** defines plain rows. `MarketData` tables have a required sort order, given in the comments there and enforced by `validate()`.
+- **`load_sharadar`** converts vendor tables to `MarketData`. Sharadar restates history for later splits, so the importer converts prices, volumes, dividends and share counts back to what was true on the day. `sharadar.hpp` lists the approximations. CTest checks it by a round trip through a generated market.
+- **`PointInTimeStore`** owns the data and has two audiences. Strategies may only use `as_of(cutoff)`, which returns a `MarketView`. `bar_on()` and `actions_on()` are for the simulator, because they expose the current day.
+- **`run_backtest`** runs each day in a fixed order: corporate actions, fills at the open, valuation at the close, then scoring and queuing orders for the next open. The order is what stops a decision from using the price it trades at.
+- **`Scorer`** is a function of `(MarketView, SecurityId)` that returns an optional score. New ranking logic plugs in here. `net_margin_score` exists only to test the engine.
+- **`reference/backtest.py`** is an independent, deliberately slow version of the engine. CTest runs it on four generated markets and one imported one.
+
+## Rules that keep results honest
+
+- Every row that can become public later than the date it describes has a `known_at`. Never infer availability from `date`, `effective` or `period_end`.
+- Never pass `PointInTimeStore`, `MarketData` or a delisting date to a scorer. A delisting reaches a strategy only as an announced corporate action.
+- Key everything by `SecurityId`. Tickers are renamed and reused.
+- Prices are as traded, not adjusted for splits or dividends. The simulator applies corporate actions to holdings and to queued orders.
+- A restatement is a new row with a higher `revision`. Never overwrite the first-reported figures.
+- A change to trading behavior goes into both `src/backtester.cpp` and `reference/backtest.py`. Write the Python from the intended rule, not by translating the C++, or both will share the same bug. Never loosen its tolerance to make a test pass.
+- Do not weaken `FutureScramble`, `PlantedSignal` or `BacktestAccounting`. If one fails, suspect the engine first. When adding a field to a model, extend `scramble_after` in `tests/backtester_property_test.cpp` to cover it.
+
+## Reproducibility
+
+- Use `signalforge::Random`, not `<random>` distributions, which differ between standard libraries.
+- In the market generator, each kind of event draws from its own `Stream`. Give a new kind its own stream, added at the end of the enum, so existing seeds keep their data.
+- Iterate in a defined order wherever floating-point sums are involved. This is why positions are in a `std::map`.
+
+## Known limits
+
+- The importer stops on delisted companies and mergers. Until it supports them, results on real data have survivorship bias and must not be presented as evidence that a strategy works.
+- The Python reference raises `KeyError` if a held stock has no bar on a trading day. The engine accepts missing days.
+- Session times are fixed in UTC and ignore daylight saving. The importer stamps every bar 21:00 UTC, and `validate()` rejects earlier times.
+- Sharadar gives no announcement dates for splits and dividends, so they count as known from the start of the day they take effect. Filings count as known from the day after they were filed.
+- Statements are quarterly. A trailing-year figure needs four consecutive quarters.
+- Prices are as traded, so any return over several days must be adjusted with the splits and dividends in the `MarketView`.
+
+## Scope decisions
+
+Where the original project specification differs from the README, the README wins.
+
+- The core must work with every language model integration disabled. Model output never changes a score.
+- The AI feature is the filing reader, not a semantic news cache.
+- Models are keyed by `SecurityId`, although the specification uses tickers.
+- Simulation is daily. Do not build an order book from daily bars.
+- Python is for the reference, data tools and experiments, not the engine.
+- Never publish an illustrative number from the specification as a measured result.
+
+## Data
+
+Generated output goes in `data/` or `out/`, which are ignored by git. This repository is public: never commit licensed market data, API keys or excerpts of vendor rows, including in tests, which should use the synthetic market, `HandMarket` or made-up files. Do not read licensed rows into a conversation. Write a script that reports counts or pass and fail instead. Do not run `tools/fetch_sharadar.py` unless the user has said they accept Sharadar's terms.
+
+## Style
+
+Google style with a 100-column limit. Names spell out what they hold. Comments give reasons and guarantees, not restatements of the code. Public functions document what they throw. Checks on floating-point input are written so that NaN fails.
