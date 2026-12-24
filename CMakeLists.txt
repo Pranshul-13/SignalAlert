@@ -24,7 +24,11 @@ if(SIGNALFORGE_WERROR)
 endif()
 
 add_library(signalforge_core
+  src/backtest_export.cpp
+  src/backtester.cpp
   src/csv_export.cpp
+  src/file_util.cpp
+  src/point_in_time.cpp
   src/random.cpp
   src/synthetic_market.cpp
   src/time.cpp

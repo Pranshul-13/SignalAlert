@@ -16,6 +16,8 @@ inline constexpr std::chrono::seconds kMarketOpen =
 inline constexpr std::chrono::seconds kMarketClose = std::chrono::hours{21};
 // When after-close announcements, such as filings, become public.
 inline constexpr std::chrono::seconds kEveningRelease = kMarketClose + std::chrono::minutes{30};
+// When the evening's trading decisions are made.
+inline constexpr std::chrono::seconds kDecisionCutoff = kMarketClose + std::chrono::hours{2};
 
 bool is_weekday(Date date);
 

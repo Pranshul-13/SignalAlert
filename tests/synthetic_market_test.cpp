@@ -8,27 +8,15 @@
 #include <set>
 #include <stdexcept>
 
+#include "market_fixtures.hpp"
 #include "signalforge/validation.hpp"
 
 namespace signalforge {
 namespace {
 
-// Every event is common, so a small market contains all of them.
-SyntheticMarketConfig eventful() {
-  SyntheticMarketConfig config;
-  config.securities = 60;
-  config.trading_days = 1000;
-  config.late_listing_share = 0.5;
-  config.annual_split_probability = 0.5;
-  config.annual_delisting_probability = 0.2;
-  config.annual_rename_probability = 0.2;
-  config.restatement_probability = 0.2;
-  return config;
-}
-
 // No random price movement, so any jump comes from a corporate action.
 SyntheticMarketConfig motionless() {
-  SyntheticMarketConfig config = eventful();
+  SyntheticMarketConfig config = eventful_config();
   config.market_volatility = 0;
   config.stock_volatility = 0;
   config.signal_strength = 0;
@@ -41,7 +29,7 @@ int count(const MarketData& data, CorporateActionType type) {
 
 TEST(SyntheticMarket, IsValidForManySeeds) {
   for (std::uint64_t seed = 1; seed <= 20; ++seed) {
-    SyntheticMarketConfig config = eventful();
+    SyntheticMarketConfig config = eventful_config();
     config.seed = seed;
     EXPECT_EQ(validate(generate_synthetic_market(config)), std::vector<std::string>{})
         << "seed " << seed;
@@ -49,7 +37,7 @@ TEST(SyntheticMarket, IsValidForManySeeds) {
 }
 
 TEST(SyntheticMarket, HandlesASingleDay) {
-  SyntheticMarketConfig config = eventful();
+  SyntheticMarketConfig config = eventful_config();
   config.trading_days = 1;
   const MarketData data = generate_synthetic_market(config);
   EXPECT_TRUE(validate(data).empty());
@@ -57,7 +45,7 @@ TEST(SyntheticMarket, HandlesASingleDay) {
 }
 
 TEST(SyntheticMarket, ContainsEveryKindOfEvent) {
-  const MarketData data = generate_synthetic_market(eventful());
+  const MarketData data = generate_synthetic_market(eventful_config());
   EXPECT_GT(count(data, CorporateActionType::kSplit), 0);
   EXPECT_GT(count(data, CorporateActionType::kCashDividend), 0);
   EXPECT_GT(count(data, CorporateActionType::kCashMerger), 0);
@@ -114,7 +102,7 @@ TEST(SyntheticMarket, CorporateActionsNeitherCreateNorDestroyValue) {
 }
 
 TEST(SyntheticMarket, MergerPaysTheFinalClose) {
-  const MarketData data = generate_synthetic_market(eventful());
+  const MarketData data = generate_synthetic_market(eventful_config());
   std::map<SecurityId, double> final_close;
   for (const auto& bar : data.bars) final_close[bar.security] = bar.close;
   for (const auto& a : data.actions) {
@@ -125,7 +113,7 @@ TEST(SyntheticMarket, MergerPaysTheFinalClose) {
 }
 
 TEST(SyntheticMarket, RestatementKeepsTheOriginalRow) {
-  const MarketData data = generate_synthetic_market(eventful());
+  const MarketData data = generate_synthetic_market(eventful_config());
   std::map<std::pair<SecurityId, Date>, FinancialStatement> originals;
   for (const auto& f : data.statements) {
     if (f.revision == 0) {
