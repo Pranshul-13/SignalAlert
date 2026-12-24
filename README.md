@@ -40,6 +40,22 @@ Trades happen at the next open, never at a price the decision could have seen. T
 
 Scoring by net margin alone exists to test the engine. It is not meant as a strategy.
 
+### Import real data
+
+The importer reads [Sharadar](https://sharadar.com/)'s price, corporate action and fundamentals tables. Its [free sample](https://sharadar.com/sample) covers 30 large companies over the last five years and needs no account, but downloading it means accepting its [terms](https://sharadar.com/terms), which allow personal use only.
+
+```bash
+python3 tools/fetch_sharadar.py data/sharadar
+./build/release/signalforge import --from data/sharadar --out data/market
+python3 tools/check_sec_filings.py data/market data/sec
+```
+
+The last command compares the imported statements with what the companies filed with the SEC. `signalforge backtest --from data/sharadar --out out/real` runs a backtest on the same data.
+
+Sharadar restates old prices, volumes, dividends and share counts for every later split. The importer converts them back to what was true on the day. Filings count as known from the day after their filing date, because the time of day is not given.
+
+It stops with an error on delisted companies and mergers, which are not supported yet. The free sample holds only large companies that are still listed, so a backtest on it says nothing about how good a strategy is.
+
 ### What the synthetic market contains
 
 - Stock splits, dividends, cash mergers and bankruptcies.

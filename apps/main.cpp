@@ -11,6 +11,7 @@
 #include "signalforge/backtester.hpp"
 #include "signalforge/csv_export.hpp"
 #include "signalforge/point_in_time.hpp"
+#include "signalforge/sharadar.hpp"
 #include "signalforge/synthetic_market.hpp"
 #include "signalforge/validation.hpp"
 
@@ -20,10 +21,15 @@ constexpr std::string_view kUsage = R"(Usage: signalforge COMMAND --out DIR [opt
 
 Commands:
   generate   Write a synthetic market to DIR as CSV files with a manifest.
-  backtest   Generate a market, write it to DIR/market, trade it by net margin and write the
-             orders, fills and daily values to DIR.
+  import     Convert Sharadar's tables, read from the --from directory, to the same CSV files.
+  backtest   Generate or import a market, write it to DIR/market, trade it by net margin and write
+             the orders, fills and daily values to DIR.
 
-Market options:
+Source, for import and backtest:
+  --from DIR           Directory with tickers.csv, stocks.csv, actions.csv and fundamentals.csv.
+                       A backtest without it generates a market.
+
+Options for generated markets:
   --seed N             Random seed (default 1)
   --securities N       Number of securities (default 100)
   --days N             Number of trading days (default 1260)
@@ -58,6 +64,7 @@ T parse_number(std::string_view option, std::string_view text) {
 
 struct Options {
   std::filesystem::path directory;
+  std::filesystem::path source;  // Empty for a generated market.
   signalforge::SyntheticMarketConfig market;
   signalforge::BacktestConfig backtest;
 };
@@ -113,44 +120,57 @@ bool read_backtest_option(std::string_view option, std::string_view value,
   return true;
 }
 
-Options read_options(int argc, char** argv, bool backtest) {
+enum class Command { kGenerate, kImport, kBacktest };
+
+Options read_options(int argc, char** argv, Command command) {
   Options options;
+  bool generator_options = false;
   for (int i = 2; i < argc; i += 2) {
     const std::string_view option = argv[i];
     if (i + 1 >= argc) throw UsageError(std::format("missing value for {}", option));
     const std::string_view value = argv[i + 1];
     if (option == "--out") {
       options.directory = value;
-    } else if (!read_market_option(option, value, options.market) &&
-               !(backtest && read_backtest_option(option, value, options.backtest))) {
+    } else if (option == "--from" && command != Command::kGenerate) {
+      options.source = value;
+    } else if (command != Command::kImport && read_market_option(option, value, options.market)) {
+      generator_options = true;
+    } else if (command != Command::kBacktest ||
+               !read_backtest_option(option, value, options.backtest)) {
       throw UsageError(std::format("unknown option: {}", option));
     }
   }
   if (options.directory.empty()) throw UsageError("--out is required");
+  if (command == Command::kImport && options.source.empty()) throw UsageError("--from is required");
+  if (generator_options && !options.source.empty()) {
+    throw UsageError("options for generated markets can't be combined with --from");
+  }
   return options;
 }
 
-signalforge::MarketData write_market(const signalforge::SyntheticMarketConfig& config,
+signalforge::MarketData write_market(const Options& options,
                                      const std::filesystem::path& directory) {
-  auto data = signalforge::generate_synthetic_market(config);
+  const bool generated = options.source.empty();
+  auto data = generated ? signalforge::generate_synthetic_market(options.market)
+                        : signalforge::load_sharadar(options.source);
   if (const auto problems = signalforge::validate(data); !problems.empty()) {
-    throw std::logic_error("generated data is inconsistent: " + problems.front());
+    throw std::logic_error("market data is inconsistent: " + problems.front());
   }
-  const std::string hash = signalforge::export_csv(data, config, directory);
+  const std::string hash = generated ? signalforge::export_csv(data, options.market, directory)
+                                     : signalforge::export_csv(data, "Sharadar", directory);
   std::cout << std::format("Wrote {} securities and {} bars to {}\nContent hash: {}\n",
                            data.securities.size(), data.bars.size(), directory.string(), hash);
   return data;
 }
 
 void backtest(const Options& options) {
-  const signalforge::PointInTimeStore store{
-      write_market(options.market, options.directory / "market")};
+  const signalforge::PointInTimeStore store{write_market(options, options.directory / "market")};
   const auto result =
       signalforge::run_backtest(store, signalforge::net_margin_score, options.backtest);
   signalforge::export_backtest(result, options.backtest, options.directory);
   const auto summary = signalforge::summarize(result, options.backtest.initial_cash);
   std::cout << std::format(
-      "\nBacktest on synthetic data, {} days\n"
+      "\nBacktest on {} data, {} days\n"
       "  Total return      {:.2f}%\n"
       "  Annual volatility {:.2f}%\n"
       "  Sharpe ratio      {:.2f}\n"
@@ -158,9 +178,9 @@ void backtest(const Options& options) {
       "  Trades            {}\n"
       "  Traded value      {:.0f}\n"
       "  Costs             {:.0f}\n",
-      result.days.size(), 100 * summary.total_return, 100 * summary.annual_volatility,
-      summary.sharpe, 100 * summary.max_drawdown, result.fills.size(), summary.traded_value,
-      summary.costs);
+      options.source.empty() ? "synthetic" : "Sharadar", result.days.size(),
+      100 * summary.total_return, 100 * summary.annual_volatility, summary.sharpe,
+      100 * summary.max_drawdown, result.fills.size(), summary.traded_value, summary.costs);
 }
 
 }  // namespace
@@ -173,10 +193,13 @@ int main(int argc, char** argv) {
       return 0;
     }
     if (command == "generate") {
-      const Options options = read_options(argc, argv, false);
-      write_market(options.market, options.directory);
+      const Options options = read_options(argc, argv, Command::kGenerate);
+      write_market(options, options.directory);
+    } else if (command == "import") {
+      const Options options = read_options(argc, argv, Command::kImport);
+      write_market(options, options.directory);
     } else if (command == "backtest") {
-      backtest(read_options(argc, argv, true));
+      backtest(read_options(argc, argv, Command::kBacktest));
     } else {
       throw UsageError(command.empty() ? "no command given"
                                        : std::format("unknown command: {}", command));

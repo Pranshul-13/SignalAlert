@@ -30,10 +30,9 @@ std::string optional_date(const std::optional<Date>& date) {
   return date ? format_date(*date) : std::string{};
 }
 
-}  // namespace
-
-std::string export_csv(const MarketData& data, const SyntheticMarketConfig& config,
-                       const std::filesystem::path& directory) {
+// `origin` is the manifest entry that says where the data came from.
+std::string write_market(const MarketData& data, std::string_view origin,
+                         const std::filesystem::path& directory) {
   std::filesystem::create_directories(directory);
   ContentHash hash;
   const auto write_table = [&](const char* name, const std::string& text) {
@@ -90,7 +89,29 @@ std::string export_csv(const MarketData& data, const SyntheticMarketConfig& conf
       R"({{
   "signalforge_version": "{}",
   "content_hash": "{}",
-  "config": {{
+  {},
+  "rows": {{
+    "calendar": {},
+    "securities": {},
+    "tickers": {},
+    "bars": {},
+    "actions": {},
+    "statements": {}
+  }}
+}}
+)",
+      SIGNALFORGE_VERSION, hash.hex(), origin, data.calendar.size(), data.securities.size(),
+      data.tickers.size(), data.bars.size(), data.actions.size(), data.statements.size());
+  write_file(directory / "manifest.json", text);
+  return hash.hex();
+}
+
+}  // namespace
+
+std::string export_csv(const MarketData& data, const SyntheticMarketConfig& config,
+                       const std::filesystem::path& directory) {
+  const std::string origin = std::format(
+      R"("config": {{
     "seed": {},
     "securities": {},
     "trading_days": {},
@@ -105,26 +126,18 @@ std::string export_csv(const MarketData& data, const SyntheticMarketConfig& conf
     "annual_delisting_probability": {},
     "annual_rename_probability": {},
     "restatement_probability": {}
-  }},
-  "rows": {{
-    "calendar": {},
-    "securities": {},
-    "tickers": {},
-    "bars": {},
-    "actions": {},
-    "statements": {}
-  }}
-}}
-)",
-      SIGNALFORGE_VERSION, hash.hex(), config.seed, config.securities, config.trading_days,
-      format_date(config.start), config.signal_strength, config.market_volatility,
-      config.stock_volatility, config.late_listing_share, config.annual_split_probability,
-      config.dividend_payer_share, config.annual_dividend_yield,
-      config.annual_delisting_probability, config.annual_rename_probability,
-      config.restatement_probability, data.calendar.size(), data.securities.size(),
-      data.tickers.size(), data.bars.size(), data.actions.size(), data.statements.size());
-  write_file(directory / "manifest.json", text);
-  return hash.hex();
+  }})",
+      config.seed, config.securities, config.trading_days, format_date(config.start),
+      config.signal_strength, config.market_volatility, config.stock_volatility,
+      config.late_listing_share, config.annual_split_probability, config.dividend_payer_share,
+      config.annual_dividend_yield, config.annual_delisting_probability,
+      config.annual_rename_probability, config.restatement_probability);
+  return write_market(data, origin, directory);
+}
+
+std::string export_csv(const MarketData& data, std::string_view source,
+                       const std::filesystem::path& directory) {
+  return write_market(data, std::format(R"("source": "{}")", source), directory);
 }
 
 }  // namespace signalforge

@@ -15,6 +15,7 @@ add_executable(signalforge_tests
   csv_export_test.cpp
   point_in_time_test.cpp
   random_test.cpp
+  sharadar_test.cpp
   synthetic_market_test.cpp
   time_test.cpp
   validation_test.cpp)
@@ -26,6 +27,9 @@ add_test(NAME cli.generate
          COMMAND signalforge generate --out ${CMAKE_CURRENT_BINARY_DIR}/cli --securities 5 --days 30)
 add_test(NAME cli.rejects_unknown_option COMMAND signalforge generate --bogus 1)
 set_tests_properties(cli.rejects_unknown_option PROPERTIES WILL_FAIL ON)
+
+add_test(NAME cli.rejects_mixed_sources COMMAND signalforge backtest --out x --from y --seed 1)
+set_tests_properties(cli.rejects_mixed_sources PROPERTIES WILL_FAIL ON)
 
 # The Python reference repeats each of these backtests and compares every trade and daily value.
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
@@ -46,3 +50,27 @@ add_reference_test(large --days 500 --seed 3 --cash 50000000 --positions 10 --re
                    --impact 0.2)
 # Small ones leave little room for rounding share counts.
 add_reference_test(small --days 500 --seed 4 --cash 5000 --positions 5 --rebalance 7)
+
+# A generated market, rewritten the way Sharadar publishes data, must survive being imported. The
+# reference then repeats a backtest on the imported market.
+set(directory ${CMAKE_CURRENT_BINARY_DIR}/import)
+set(script ${CMAKE_CURRENT_SOURCE_DIR}/sharadar_round_trip.py)
+add_test(NAME import.generate
+         COMMAND signalforge generate --out ${directory}/original --securities 40 --days 750
+                 --seed 5 --split-rate 0.5 --delisting-rate 0 --restatement-rate 0.3)
+add_test(NAME import.write
+         COMMAND Python3::Interpreter ${script} write ${directory}/original ${directory}/tables)
+add_test(NAME import.run
+         COMMAND signalforge backtest --from ${directory}/tables --out ${directory}/backtest)
+add_test(NAME import.compare
+         COMMAND Python3::Interpreter ${script} compare ${directory}/original
+                 ${directory}/backtest/market)
+add_test(NAME import.reference
+         COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/reference/backtest.py
+                 ${directory}/backtest)
+set_tests_properties(import.generate PROPERTIES FIXTURES_SETUP import_original)
+set_tests_properties(import.write PROPERTIES FIXTURES_REQUIRED import_original
+                                             FIXTURES_SETUP import_tables)
+set_tests_properties(import.run PROPERTIES FIXTURES_REQUIRED import_tables
+                                           FIXTURES_SETUP import_result)
+set_tests_properties(import.compare import.reference PROPERTIES FIXTURES_REQUIRED import_result)

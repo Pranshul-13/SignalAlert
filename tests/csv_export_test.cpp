@@ -55,7 +55,7 @@ TEST_F(CsvExport, HashFollowsTheContent) {
 
 TEST_F(CsvExport, ReportsAnUnusableDirectory) {
   std::ofstream{directory_} << "a file, not a directory";
-  EXPECT_THROW(export_csv({}, {}, directory_), std::runtime_error);
+  EXPECT_THROW(export_csv({}, SyntheticMarketConfig{}, directory_), std::runtime_error);
 }
 
 }  // namespace
