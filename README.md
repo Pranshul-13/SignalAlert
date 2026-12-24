@@ -2,7 +2,39 @@
 
 A stock research engine in C++20. It ranks stocks and backtests the ranking using only what was known on each simulated day.
 
-> **Status: design stage.** This repository contains only this README so far. Everything below is planned, and there are no results yet.
+> **Status: early development.** The data models, consistency checks and synthetic market generator exist. The ranking, backtester and reports described below are planned, and there are no results yet.
+
+## Build and run
+
+You need CMake 3.25 or newer, Ninja, and GCC 13 or Clang 18. On Ubuntu 24.04, including WSL2:
+
+```bash
+sudo apt install build-essential cmake ninja-build git
+git clone https://github.com/Pranshul-13/SignalAlert.git
+cd SignalAlert
+cmake --preset release
+cmake --build --preset release
+ctest --preset release
+```
+
+The first configure downloads GoogleTest. Use the `sanitize` preset to build with the address and undefined-behavior sanitizers.
+
+Generate a synthetic market:
+
+```bash
+./build/release/signalforge generate --out data/demo --securities 100 --days 1260 --seed 1
+```
+
+This writes CSV files for the calendar, securities, tickers, price bars, corporate actions and financial statements, plus a `manifest.json` with the settings and a content hash. The same settings give the same hash for a given build.
+
+### What the synthetic market contains
+
+- Stock splits, dividends, cash mergers and bankruptcies.
+- Late listings, ticker changes and tickers reused by a different company.
+- Quarterly statements published weeks after the quarter ends, some of them later restated.
+- A hidden signal in first-reported net margins that predicts returns. `--signal 0` turns it off, leaving a market where nothing is predictable.
+
+It is simplified: every weekday is a trading day, and session times ignore daylight saving.
 
 ## Why
 
@@ -10,7 +42,7 @@ Backtests often look better than they should because they use information nobody
 
 SignalForge is built to prevent those errors, and to include tests that show it does.
 
-## How it will work
+## Planned design
 
 ```mermaid
 flowchart LR
@@ -53,7 +85,7 @@ Each milestone must pass its check before the next one starts.
 
 | | Milestone | Done when |
 | --- | --- | --- |
-| ☐ | **1. Skeleton:** CMake, CI, data models, synthetic market generator | CI passes on a clean clone |
+| ☑ | **1. Skeleton:** CMake, CI, data models, synthetic market generator | CI passes on a clean clone |
 | ☐ | **2. Backtester** on synthetic data, with the Python reference | Reference, scramble and accounting tests pass |
 | ☐ | **3. Real market data** | Sampled values match the original SEC filings |
 | ☐ | **4. Factors and ranking** | One command produces the full evaluation |
@@ -61,15 +93,13 @@ Each milestone must pass its check before the next one starts.
 | ☐ | **6. Filing reader** | Accuracy is reported on filings held out from prompt tuning |
 | ☐ | **7. Daily report** | To be defined |
 
-## Planned tools
+## Tools
 
-C++20, CMake, GoogleTest, Google Benchmark and DuckDB. Python is used only for the reference backtester and experiments. The target environment is Ubuntu, including WSL2.
-
-Build instructions will be added with milestone 1.
+C++20, CMake and GoogleTest are in use. Google Benchmark and DuckDB will follow. Python is used only for the reference backtester and experiments. The target environment is Ubuntu, including WSL2.
 
 ## Data
 
-The repository will ship with a synthetic market generator, so the tests and examples need no paid data or API key. Licensed market data will not be committed.
+The tests and examples run on the synthetic market, so they need no paid data or API key. Licensed market data will not be committed.
 
 ## Disclaimer
 
