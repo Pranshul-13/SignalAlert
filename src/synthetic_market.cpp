@@ -192,13 +192,16 @@ void add_statements(const SyntheticMarketConfig& config,
   const auto first_row = std::ssize(data.statements);
   Random random =
       stream_for(config, Stream::kRestatements, published.front().figures.security.value);
+  const auto shares_at = [&](Timestamp time) {
+    double count = static_cast<double>(shares);
+    for (std::size_t d = 0; d < splits.size() && data.calendar[d] + kMarketOpen <= time; ++d) {
+      count *= splits[d];
+    }
+    return static_cast<std::int64_t>(count);
+  };
   for (const auto& statement : published) {
     FinancialStatement row = statement.figures;
-    double share_count = static_cast<double>(shares);
-    for (std::size_t day = 0; day < splits.size() && data.calendar[day] <= row.period_end; ++day) {
-      share_count *= splits[day];
-    }
-    row.shares_outstanding = static_cast<std::int64_t>(share_count);
+    row.shares_outstanding = shares_at(row.known_at);
     data.statements.push_back(row);
 
     const bool restated = random.chance(config.restatement_probability);
@@ -209,6 +212,7 @@ void add_statements(const SyntheticMarketConfig& config,
     if (!restated || restated_on > last) continue;
     row.revision = 1;
     row.known_at = restated_on + kEveningRelease;
+    row.shares_outstanding = shares_at(row.known_at);
     row.net_income = std::round(row.net_income * change);
     row.free_cash_flow = std::round(row.free_cash_flow * change);
     data.statements.push_back(row);
