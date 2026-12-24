@@ -2,7 +2,7 @@
 
 A stock research engine in C++20. It ranks stocks and backtests the ranking using only what was known on each simulated day.
 
-> **Status: early development.** The synthetic market generator and the backtester exist, and a separate Python version checks every trade. Real market data, the full ranking and the reports described below are planned, so there are no results on real stocks yet.
+> **Status: early development.** The synthetic market generator and the backtester exist, and a separate Python version checks every trade. Real prices and company financials can be imported, and were checked against SEC filings. The full ranking and the reports described below are planned, so there are no meaningful results on real stocks yet.
 
 ## Build and run
 
@@ -54,7 +54,15 @@ The last command compares the imported statements with what the companies filed 
 
 Sharadar restates old prices, volumes, dividends and share counts for every later split. The importer converts them back to what was true on the day. Filings count as known from the day after their filing date, because the time of day is not given.
 
-It stops with an error on delisted companies and mergers, which are not supported yet. The free sample holds only large companies that are still listed, so a backtest on it says nothing about how good a strategy is.
+On the free sample of December 24, 2026, covering 600 statements, 2,722 of the 2,783 values that could be compared match the filings exactly. Another 15 are within 0.5%. The rest are:
+
+- **Amazon and IBM free cash flow** (39): their filings report sales of property under items of their own, which the check can't read.
+- **Caterpillar share counts** (5): up to 2.2% away from the cover of its annual report. The cause is unknown.
+- **Johnson & Johnson revenue for Q4 2023 and Honeywell revenue for Q4 2025** (2): about a third too low. Sharadar subtracts the first three quarters as first reported from an annual figure that leaves out a business separated during the year.
+
+Total debt was not checked. Sharadar also adds sales of property to free cash flow for some companies and not for others, so that figure is not fully comparable between companies.
+
+The importer stops with an error on delisted companies and mergers, which are not supported yet. The free sample holds only large companies that are still listed, so a backtest on it says nothing about how good a strategy is.
 
 ### What the synthetic market contains
 
@@ -118,7 +126,7 @@ Each milestone must pass its check before the next one starts.
 | --- | --- | --- |
 | ☑ | **1. Skeleton:** CMake, CI, data models, synthetic market generator | CI passes on a clean clone |
 | ☑ | **2. Backtester** on synthetic data, with the Python reference | Reference, scramble and accounting tests pass |
-| ☐ | **3. Real market data** | Sampled values match the original SEC filings |
+| ☑ | **3. Real market data** | Sampled values match the original SEC filings |
 | ☐ | **4. Factors and ranking** | One command produces the full evaluation |
 | ☐ | **5. Performance:** benchmarks and parallel parameter sweeps | Someone else can reproduce the synthetic results |
 | ☐ | **6. Filing reader** | Accuracy is reported on filings held out from prompt tuning |
@@ -130,7 +138,7 @@ C++20, CMake and GoogleTest are in use. Google Benchmark and DuckDB will follow.
 
 ## Data
 
-The tests and examples run on the synthetic market, so they need no paid data or API key. Licensed market data will not be committed.
+The tests and examples run on the synthetic market, so they need no paid data or API key. Licensed market data is not committed.
 
 ## Disclaimer
 

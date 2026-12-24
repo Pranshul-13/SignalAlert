@@ -10,9 +10,14 @@ A value is only compared with the filing published on the same day, for the same
 don't report a fourth quarter on its own, so that one is the annual figure less the nine months
 filed before it. The same goes for cash flows, which are reported for the year to date.
 
-Free cash flow is operating cash flow less purchases of property and equipment. Total debt is not
-compared, because companies split it over many differently named items. Neither are figures for which
-a filing has no standard item.
+Sharadar doesn't define two figures the same way for every company, so either definition counts:
+  - Free cash flow is operating cash flow less purchases of property and equipment. For some
+    companies, sales of such assets are added back, and equipment bought to lease out is deducted.
+  - Revenue of a lender is net of interest expense, and for some also of credit losses.
+A value must still match one of them exactly, and the last table shows how many needed the second.
+
+Total debt is not compared, because companies split it over many differently named items. Neither
+are figures for which a filing has no standard item.
 
 It prints differences in percent and never the imported values, which are licensed.
 """
@@ -41,14 +46,20 @@ REVENUE = [
     "Revenues",
     "RevenueFromContractWithCustomerExcludingAssessedTax",
     "RevenueFromContractWithCustomerIncludingAssessedTax",
-    "RevenuesNetOfInterestExpense",
 ]
+LENDER_REVENUE = ["RevenuesNetOfInterestExpense"]
+CREDIT_LOSSES = ["ProvisionForLoanLossesExpensed"]
 NET_INCOME = ["NetIncomeLoss", "ProfitLoss"]
 OPERATING_CASH = ["NetCashProvidedByUsedInOperatingActivities"]
 INVESTMENT = [
     "PaymentsToAcquirePropertyPlantAndEquipment",
     "PaymentsToAcquireProductiveAssets",
 ]
+ASSET_SALES = [
+    "ProceedsFromSaleOfPropertyPlantAndEquipment",
+    "ProceedsFromSaleOfProductiveAssets",
+]
+LEASED_EQUIPMENT = ["PaymentsToAcquireEquipmentOnLease"]
 EQUITY = ["StockholdersEquity"]
 SHARES = ["EntityCommonStockSharesOutstanding"]
 FIELDS = ["revenue", "net_income", "free_cash_flow", "shareholders_equity", "shares_outstanding"]
@@ -120,18 +131,30 @@ class Filings:
                 return total["val"] - max(earlier, key=lambda f: f["filed"])["val"]
         return None
 
-    def value(self, field, filed, end):
+    def values(self, field, filed, end):
+        """The figure under each definition, the usual one first."""
         if field == "revenue":
-            return self.quarter(REVENUE, filed, end)
+            total = self.quarter(REVENUE, filed, end)
+            lent = self.quarter(LENDER_REVENUE, filed, end)
+            losses = self.quarter(CREDIT_LOSSES, filed, end)
+            return known(total, lent, None if None in (lent, losses) else lent - losses)
         if field == "net_income":
-            return self.quarter(NET_INCOME, filed, end)
+            return known(self.quarter(NET_INCOME, filed, end))
         if field == "shareholders_equity":
-            return self.at_date(EQUITY, filed, end)
+            return known(self.at_date(EQUITY, filed, end))
         if field == "shares_outstanding":
-            return self.on_cover(SHARES, filed)
+            return known(self.on_cover(SHARES, filed))
         cash = self.quarter(OPERATING_CASH, filed, end)
         spent = self.quarter(INVESTMENT, filed, end)
-        return None if cash is None or spent is None else cash - spent
+        if cash is None or spent is None:
+            return []
+        sold = self.quarter(ASSET_SALES, filed, end) or 0
+        leased = self.quarter(LEASED_EQUIPMENT, filed, end) or 0
+        return [cash - spent, cash - spent + sold - leased]
+
+
+def known(*values):
+    return [v for v in values if v is not None]
 
 
 def read_table(path):
@@ -161,27 +184,34 @@ def main():
         filings = dict(zip(names, pool.map(filings_of, names.values())))
 
     counts = {field: collections.Counter() for field in FIELDS}
-    differences = []
+    alternatives = collections.Counter()
+    differences = collections.defaultdict(list)
     for row in read_table(options.market / "statements.csv"):
         # Imported statements count as known from the day after they were filed.
         filed = str(day(row["known_at"][:10]) - datetime.timedelta(days=1))
         for field in FIELDS:
-            expected = filings[row["security_id"]].value(field, filed, row["period_end"])
-            if expected is None:
+            candidates = filings[row["security_id"]].values(field, filed, row["period_end"])
+            if not candidates:
                 counts[field]["no item"] += 1
                 continue
-            gap = abs(float(row[field]) - expected) / max(abs(expected), 1)
+            gaps = [abs(float(row[field]) - v) / max(abs(v), 1) for v in candidates]
+            gap = min(gaps)
+            if gaps[0] > EXACT >= gap:
+                alternatives[names[row["security_id"]], field] += 1
             result = "exact" if gap <= EXACT else "close" if gap <= CLOSE else "different"
             counts[field][result] += 1
             if result == "different":
-                differences.append((names[row["security_id"]], field, row["period_end"], gap))
+                differences[names[row["security_id"]], field].append((row["period_end"], gap))
 
     print(f"{'':22}{'exact':>8}{'<=0.5%':>8}{'other':>8}{'no item':>9}")
     for field in FIELDS:
         c = counts[field]
         print(f"{field:22}{c['exact']:8}{c['close']:8}{c['different']:8}{c['no item']:9}")
-    for ticker, field, period, gap in differences:
-        print(f"{ticker} {field} {period}: off by {gap:.1%}")
+    for (ticker, field), gaps in sorted(differences.items()):
+        period, largest = max(gaps, key=lambda g: g[1])
+        print(f"{ticker} {field}: {len(gaps)} differ, most for {period} ({largest:.1%})")
+    for (ticker, field), count in sorted(alternatives.items()):
+        print(f"{ticker} {field}: {count} match the second definition")
 
 
 if __name__ == "__main__":
