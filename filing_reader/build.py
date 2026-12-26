@@ -3,8 +3,9 @@
 
 Usage: python3 -m filing_reader.build --contact EMAIL [--out DIR] [--since DATE]
 
-It downloads public filings from the SEC, about 300 MB for two years of 30 companies, and keeps them
-in DIR/cache. The SEC asks automated tools for a contact address. It is sent only to the SEC.
+It downloads public filings from the SEC and keeps them in DIR/cache. Two years of 30 companies take
+several minutes and about 300 MB. The SEC asks automated tools for a contact address, which is sent
+only to the SEC.
 """
 
 import argparse
@@ -17,6 +18,8 @@ from filing_reader import edgar, numbers
 from filing_reader.truth import COMPANIES, FIELDS, PER_SHARE, Filings, accepted_values
 
 DEVELOPMENT_SHARE = 1 / 3
+DERIVED = ("revenue", "net_income")  # Fourth quarters are a year less nine months.
+ROUNDING_UNITS = 2
 
 
 def fraction(*key):
@@ -57,9 +60,23 @@ def make_case(ticker, split, release, report, text, facts):
     fields = {}
     for field in FIELDS:
         accepted = accepted_values(facts, field, report["filingDate"], report["reportDate"])
-        if accepted:
-            stated = any(numbers.is_stated(text, v, field in PER_SHARE) for v in accepted)
-            fields[field] = {"accepted": accepted, "stated": stated}
+        if not accepted:
+            continue
+        per_share = field in PER_SHARE
+        if report["form"] == "10-K" and field in DERIVED:
+            # Both parts were rounded, so the release can differ by a unit or two.
+            accepted = [
+                v if numbers.is_stated(text, v) else numbers.nearest(text, v, ROUNDING_UNITS) or v
+                for v in accepted
+            ]
+        fields[field] = {"accepted": accepted, "stated": False}
+        units = [
+            scale * 10**-places
+            for v in accepted
+            for scale, places in numbers.exact_scales(text, v, per_share)
+        ]
+        if units:
+            fields[field].update(stated=True, unit=max(units))
     case_id = f"{ticker}-{report['reportDate']}"
     altered_text, altered = alter(case_id, text, fields)
     for field, values in altered.items():
