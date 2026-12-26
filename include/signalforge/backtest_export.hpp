@@ -8,6 +8,7 @@
 #include "signalforge/evaluation.hpp"
 #include "signalforge/ranking.hpp"
 #include "signalforge/strategy.hpp"
+#include "signalforge/sweep.hpp"
 
 namespace signalforge {
 
@@ -35,6 +36,9 @@ void export_periods(const PeriodLog& periods, const std::filesystem::path& direc
 
 // Writes evaluation.json and a directory for each strategy, as export_backtest does.
 void export_evaluation(const Evaluation& evaluation, const std::filesystem::path& directory);
+
+// Writes sweep.csv, with a row for each backtest, and reality_check.json.
+void export_sweep(const Sweep& sweep, const std::filesystem::path& directory);
 
 // Writes ranking.csv: every factor, its percentile, the group scores and the score, by security.
 void export_ranking(std::span<const RankedSecurity> ranked, const GroupValues& weights,

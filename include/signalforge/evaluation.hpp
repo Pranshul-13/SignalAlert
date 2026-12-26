@@ -45,6 +45,10 @@ struct Evaluation {
   SignalStrength ranking_strength;
 };
 
+// Daily return less the benchmark's, for each day after the first decision. Throws
+// std::invalid_argument if the two cover a different number of days.
+std::vector<double> daily_excess(const BacktestResult& strategy, const BacktestResult& benchmark,
+                                 const BacktestConfig& config);
 Comparison compare(const BacktestResult& strategy, const BacktestResult& benchmark,
                    const BacktestConfig& config);
 SignalStrength signal_strength(const std::vector<double>& correlations);

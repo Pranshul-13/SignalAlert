@@ -103,6 +103,9 @@ BacktestResult run_backtest(const PointInTimeStore& store, const Ranker& ranker,
 BacktestResult run_backtest(const PointInTimeStore& store, const Scorer& scorer,
                             const BacktestConfig& config);
 
+// Whether a backtest makes a decision on this trading day, counted from 0.
+bool decides_on(int day, const BacktestConfig& config);
+
 // The securities a decision at this view would consider, by id.
 std::vector<SecurityId> eligible_securities(const MarketView& view, const BacktestConfig& config);
 

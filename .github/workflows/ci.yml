@@ -33,6 +33,40 @@ jobs:
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --preset ${{ matrix.preset }}
 
+  threads:
+    name: thread sanitizer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: gcc-13
+      CXX: g++-13
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      # The sanitizer needs a memory layout with less randomness than this system's default.
+      - run: sudo sysctl vm.mmap_rnd_bits=28
+      - run: cmake --preset thread -DSIGNALFORGE_WERROR=ON
+      - run: cmake --build --preset thread
+      - run: ctest --preset thread
+
+  # Shows that the benchmarks still run. Timings on a shared machine are only a rough guide.
+  benchmark:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: gcc-13
+      CXX: g++-13
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: cmake --preset benchmark -DSIGNALFORGE_WERROR=ON
+      - run: cmake --build --preset benchmark
+      - run: lscpu | grep -E "Model name|^CPU\(s\)|Thread"
+      - run: >
+          ./build/benchmark/benchmarks/signalforge_benchmarks
+          --benchmark_repetitions=3 --benchmark_report_aggregates_only=true
+
   format:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

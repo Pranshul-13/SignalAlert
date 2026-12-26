@@ -14,10 +14,12 @@ add_executable(signalforge_tests
   backtester_test.cpp
   csv_export_test.cpp
   evaluation_test.cpp
+  parallel_test.cpp
   point_in_time_test.cpp
   random_test.cpp
   ranking_test.cpp
   sharadar_test.cpp
+  sweep_test.cpp
   synthetic_market_test.cpp
   time_test.cpp
   validation_test.cpp)
@@ -34,6 +36,23 @@ add_test(NAME cli.rank COMMAND signalforge rank --out ${CMAKE_CURRENT_BINARY_DIR
 set_tests_properties(cli.rank PROPERTIES PASS_REGULAR_EXPRESSION "Lowest scores")
 add_test(NAME cli.rejects_bad_weights COMMAND signalforge rank --out x --weights 1,2,3)
 set_tests_properties(cli.rejects_bad_weights PROPERTIES WILL_FAIL ON)
+
+# The whole program must write the same files at every thread count.
+set(sweep --days 700 --securities 40 --positions 5,10 --rebalance 5,21 --resamples 200)
+foreach(threads 1 7)
+  add_test(NAME sweep.${threads}_threads
+           COMMAND signalforge sweep --out ${CMAKE_CURRENT_BINARY_DIR}/sweep_${threads} ${sweep}
+                   --threads ${threads})
+  set_tests_properties(sweep.${threads}_threads PROPERTIES FIXTURES_SETUP sweep)
+endforeach()
+foreach(file sweep.csv reality_check.json)
+  add_test(NAME sweep.same_${file}
+           COMMAND ${CMAKE_COMMAND} -E compare_files ${CMAKE_CURRENT_BINARY_DIR}/sweep_1/${file}
+                   ${CMAKE_CURRENT_BINARY_DIR}/sweep_7/${file})
+  set_tests_properties(sweep.same_${file} PROPERTIES FIXTURES_REQUIRED sweep)
+endforeach()
+add_test(NAME cli.rejects_bad_lists COMMAND signalforge sweep --out x --positions 5,,10)
+set_tests_properties(cli.rejects_bad_lists PROPERTIES WILL_FAIL ON)
 
 add_test(NAME cli.rejects_mixed_sources COMMAND signalforge backtest --out x --from y --seed 1)
 set_tests_properties(cli.rejects_mixed_sources PROPERTIES WILL_FAIL ON)

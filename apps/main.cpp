@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <filesystem>
@@ -18,10 +19,12 @@
 #include "signalforge/backtester.hpp"
 #include "signalforge/csv_export.hpp"
 #include "signalforge/evaluation.hpp"
+#include "signalforge/parallel.hpp"
 #include "signalforge/point_in_time.hpp"
 #include "signalforge/ranking.hpp"
 #include "signalforge/sharadar.hpp"
 #include "signalforge/strategy.hpp"
+#include "signalforge/sweep.hpp"
 #include "signalforge/synthetic_market.hpp"
 #include "signalforge/validation.hpp"
 
@@ -36,8 +39,10 @@ Commands:
              factor to DIR/ranking.csv.
   backtest   Trade a market with one strategy and write the orders, fills and daily values to DIR.
   evaluate   Compare the ranking and a walk-forward version of it with an equal-weight benchmark.
+  sweep      Evaluate every combination of six weightings, numbers of holdings and trading intervals
+             in parallel, and check whether the best one is better than luck.
 
-The last three generate or import a market first, and write it to DIR/market.
+The last four generate or import a market first, and write it to DIR/market.
 
 Source, for all but generate:
   --from DIR           Directory with tickers.csv, stocks.csv, actions.csv and fundamentals.csv.
@@ -53,19 +58,26 @@ Options for generated markets:
   --delisting-rate X   Chance of a delisting per security and year (default 0.05)
   --restatement-rate X Chance that a statement is restated (default 0.05)
 
-Ranking options, for rank, backtest and evaluate:
+Ranking options, for rank, backtest, evaluate and sweep:
   --weights F,M,V,R    Weights of fundamentals, momentum, valuation and risk (default 35,29,24,12)
   --list N             Number of best and worst stocks to list, for rank (default 10)
 
-Backtest options, for backtest and evaluate:
+Backtest options, for backtest, evaluate and sweep:
   --strategy NAME      net_margin, ranking, walk_forward or equal, for backtest (default net_margin)
   --cash X             Initial cash (default 1000000)
   --positions N        Number of holdings to aim for (default 20)
   --rebalance N        Trading days between decisions (default 5, or 21 for evaluate)
-  --warmup N           Trading days before the first decision (default 0, or 315 for evaluate)
+  --warmup N           Trading days before the first decision (default 0, or 315 for evaluate
+                       and sweep)
   --half-spread X      Cost per trade as a fraction of the price (default 0.0005)
   --impact X           Price impact of trading a full day's volume (default 0.02)
   --delisting-loss X   Share of the last price lost in a bankruptcy, 0 to 1 (default 1)
+
+Sweep options:
+  --positions N,N,...  Numbers of holdings to try (default 10,20,40)
+  --rebalance N,N,...  Trading intervals to try (default 5,21,63)
+  --resamples N        Resamples for the check against luck (default 2000)
+  --threads N          Worker threads (default: all). The results don't depend on it.
 )";
 
 struct UsageError : std::runtime_error {
@@ -88,6 +100,7 @@ struct Options {
   signalforge::SyntheticMarketConfig market;
   signalforge::BacktestConfig backtest;
   signalforge::StrategyConfig strategy;
+  signalforge::SweepConfig sweep;
   int list = 10;
 };
 
@@ -144,7 +157,40 @@ bool read_backtest_option(std::string_view option, std::string_view value,
   return true;
 }
 
-enum class Command { kGenerate, kImport, kRank, kBacktest, kEvaluate };
+enum class Command { kGenerate, kImport, kRank, kBacktest, kEvaluate, kSweep };
+
+std::vector<int> parse_list(std::string_view option, std::string_view text) {
+  std::vector<int> values;
+  for (std::string_view rest = text;;) {
+    const std::size_t comma = rest.find(',');
+    const int value = parse_number<int>(option, rest.substr(0, comma));
+    if (value < 1) throw UsageError(std::format("{} needs positive numbers: {}", option, text));
+    if (std::ranges::find(values, value) != values.end()) {
+      throw UsageError(std::format("{} lists {} twice", option, value));
+    }
+    values.push_back(value);
+    if (comma == std::string_view::npos) return values;
+    rest.remove_prefix(comma + 1);
+  }
+}
+
+bool read_sweep_option(std::string_view option, std::string_view value,
+                       signalforge::SweepConfig& config) {
+  if (option == "--positions") {
+    config.positions = parse_list(option, value);
+  } else if (option == "--rebalance") {
+    config.rebalance_days = parse_list(option, value);
+  } else if (option == "--resamples") {
+    read_number(option, value, config.resamples);
+    if (config.resamples < 1) throw UsageError("--resamples must be positive");
+  } else if (option == "--threads") {
+    read_number(option, value, config.threads);
+    if (config.threads < 1) throw UsageError("--threads must be positive");
+  } else {
+    return false;
+  }
+  return true;
+}
 
 signalforge::GroupValues parse_weights(std::string_view text) {
   signalforge::GroupValues weights{};
@@ -188,7 +234,14 @@ Options read_options(int argc, char** argv, Command command) {
     options.backtest.rebalance_days = 21;
     options.backtest.warmup_days = 315;
   }
-  const bool trades = command == Command::kBacktest || command == Command::kEvaluate;
+  const bool sweeps = command == Command::kSweep;
+  if (sweeps) {
+    options.backtest.warmup_days = 315;
+    options.sweep.positions = {10, 20, 40};
+    options.sweep.rebalance_days = {5, 21, 63};
+    options.sweep.threads = signalforge::hardware_threads();
+  }
+  const bool trades = command == Command::kBacktest || command == Command::kEvaluate || sweeps;
   const bool ranks = trades || command == Command::kRank;
   bool generator_options = false;
   for (int i = 2; i < argc; i += 2) {
@@ -201,7 +254,8 @@ Options read_options(int argc, char** argv, Command command) {
       options.source = value;
     } else if (command != Command::kImport && read_market_option(option, value, options.market)) {
       generator_options = true;
-    } else if (!(ranks && read_strategy_option(option, value, command, options)) &&
+    } else if (!(sweeps && read_sweep_option(option, value, options.sweep)) &&
+               !(ranks && read_strategy_option(option, value, command, options)) &&
                !(trades && read_backtest_option(option, value, options.backtest))) {
       throw UsageError(std::format("unknown option: {}", option));
     }
@@ -351,6 +405,43 @@ void evaluate(const Options& options) {
   }
 }
 
+void sweep(const Options& options) {
+  const signalforge::PointInTimeStore store{write_market(options, options.directory / "market")};
+  signalforge::SweepConfig config = options.sweep;
+  config.backtest = options.backtest;
+  const auto choices = signalforge::weight_choices(options.strategy.weights);
+  config.weights = {choices.begin(), choices.end()};
+
+  const auto start = std::chrono::steady_clock::now();
+  const signalforge::Sweep result = signalforge::run_sweep(store, config);
+  const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+  signalforge::export_sweep(result, options.directory);
+
+  std::cout << std::format("\nSweep of {} backtests on {} data: {:.2f} s with {} threads\n",
+                           result.rows.size(), source_name(options), elapsed.count(),
+                           config.threads);
+  std::vector<const signalforge::SweepRow*> rows;
+  for (const auto& row : result.rows) rows.push_back(&row);
+  std::ranges::stable_sort(rows, std::ranges::greater{},
+                           [](const auto* row) { return row->comparison.t_statistic; });
+  std::cout << std::format("\n  {:14}{:>9}{:>12}{:>14}{:>13}\n", "Weights", "Holdings",
+                           "Every days", "Excess a year", "t-statistic");
+  for (std::size_t i = 0; i < std::min<std::size_t>(5, rows.size()); ++i) {
+    std::cout << std::format("  {:14}{:>9}{:>12}{:>13.2f}%{:>13.2f}\n", rows[i]->weights.name,
+                             rows[i]->positions, rows[i]->rebalance_days,
+                             100 * rows[i]->comparison.excess_return,
+                             rows[i]->comparison.t_statistic);
+  }
+  const signalforge::RealityCheck& c = result.check;
+  std::cout << std::format(
+      "\nIs the best better than luck?\n"
+      "  Chance of its t-statistic without skill, if it were the only one tried  {:.1f}%\n"
+      "  Chance after trying all {:<3}                                             {:.1f}%\n"
+      "  The best of {} without skill exceeds {:.2f} in 5% of cases\n",
+      100 * c.single_p_value, result.rows.size(), 100 * c.p_value, result.rows.size(),
+      c.luck_t_statistic);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -372,6 +463,8 @@ int main(int argc, char** argv) {
       backtest(read_options(argc, argv, Command::kBacktest));
     } else if (command == "evaluate") {
       evaluate(read_options(argc, argv, Command::kEvaluate));
+    } else if (command == "sweep") {
+      sweep(read_options(argc, argv, Command::kSweep));
     } else {
       throw UsageError(command.empty() ? "no command given"
                                        : std::format("unknown command: {}", command));
