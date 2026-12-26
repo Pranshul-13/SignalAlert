@@ -112,10 +112,11 @@ def load(data, split, limit):
     ]
 
 
-def read_all(asker, releases, jobs):
+def read_all(asker, releases, jobs, progress=lambda done: None):
     """Returns the answer rows and counts. Stops asking once the budget is used up.
 
-    An error of the provider also stops it, instead of repeating it for every release.
+    An error of the provider or Ctrl+C also stops it, once the requests under way have finished.
+    Calls progress with the number of releases done.
     """
     counts = collections.Counter()
     failed = threading.Event()
@@ -142,13 +143,18 @@ def read_all(asker, releases, jobs):
 
     rows = []
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        for row, outcome, reply, new in pool.map(read, releases):
-            counts[outcome] += 1
-            if row:
-                rows.append(row)
-                counts["input tokens"] += reply["input_tokens"]
-                counts["output tokens"] += reply["output_tokens"]
-                counts["new replies"] += new
+        try:
+            for done, (row, outcome, reply, new) in enumerate(pool.map(read, releases), 1):
+                counts[outcome] += 1
+                if row:
+                    rows.append(row)
+                    counts["input tokens"] += reply["input_tokens"]
+                    counts["output tokens"] += reply["output_tokens"]
+                    counts["new replies"] += new
+                progress(done)
+        except BaseException:
+            failed.set()  # Otherwise the pool would first ask all remaining questions.
+            raise
     return rows, counts
 
 
@@ -197,9 +203,14 @@ def main():
 
     provider = Bedrock(options.model, options.region, options.temperature, not options.no_schema)
     asker = Asker(provider, budget, options.data / "replies")
+
+    def progress(done):
+        if done % 10 == 0 or done == len(releases):
+            print(f"{done} of {len(releases)} done, ${budget.spent:.4f} spent", flush=True)
+
     try:
-        rows, counts = read_all(asker, releases, options.jobs)
-    except Exception as error:
+        rows, counts = read_all(asker, releases, options.jobs, progress)
+    except (Exception, KeyboardInterrupt) as error:
         # The error names the reason, such as a model without access or an expired key.
         raise SystemExit(
             f"Stopped: {type(error).__name__}: {error}\n"

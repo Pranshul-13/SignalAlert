@@ -389,15 +389,36 @@ class Prompt(unittest.TestCase):
             "{broken}",
             "{}",
             '{"figures": {}}',
-            '{"figures": [1]}',
-            reply(figure("profit", 1))["text"],
-            reply(figure("cash", 1, "lakhs"))["text"],
-            reply(figure("cash", "1"))["text"],
-            reply(figure("cash", True))["text"],
-            reply(figure("cash", float("nan")))["text"],
         ):
             with self.assertRaises(ValueError, msg=text):
                 prompt.parse(text)
+
+    def test_an_unusable_figure_does_not_spoil_the_others(self):
+        for bad in (
+            1,
+            figure("profit", 1),
+            figure(["cash"], 1),
+            figure("cash", 1, "lakhs"),
+            figure("cash", 1, ""),
+            figure("cash", None, None, None),
+            figure("cash", "1"),
+            figure("cash", True),
+            figure("cash", float("nan")),
+        ):
+            answers = prompt.parse(reply(bad, figure("revenue", 2))["text"])
+            self.assertEqual(answers, {"revenue": {"value": 2e6, "quote": "q"}}, bad)
+
+    def test_an_unusable_first_answer_is_not_replaced(self):
+        text = reply(figure("cash", 1, "lakhs"), figure("cash", 2))["text"]
+        self.assertEqual(prompt.parse(text), {})
+
+    def test_accepts_other_spellings_of_units(self):
+        for unit, value in (
+            ("Millions", 1e6), ("million", 1e6), (" billion ", 1e9), ("thousand", 1e3),
+            ("dollar", 1), ("$", 1),
+        ):  # fmt: skip
+            answers = prompt.parse(reply(figure("cash", 1, unit))["text"])
+            self.assertEqual(answers["cash"]["value"], value, unit)
 
     def test_names_every_figure(self):
         for field in build.FIELDS:
@@ -487,6 +508,23 @@ class Read(unittest.TestCase):
             self.run_model(model, 1e6, jobs=1)
         self.assertEqual(len(model.asked), 1)
         self.assertEqual((self.budget.spent, self.budget.reserved), (0, 0))
+
+    def test_stopping_by_hand_asks_nothing_more(self):
+        def stop(done):
+            raise KeyboardInterrupt
+
+        model = FakeModel(reply(tokens=(1, 1)))
+        releases = [(str(i), "original", str(i)) for i in range(200)]
+        asker = read.Asker(model, read.Budget(1, 1, 100), self.directory)
+        with self.assertRaises(KeyboardInterrupt):
+            read.read_all(asker, releases, 1, stop)
+        self.assertLess(len(model.asked), 200)
+
+    def test_reports_progress(self):
+        seen = []
+        asker = read.Asker(FakeModel(reply(tokens=(1, 1))), read.Budget(1, 1, 100), self.directory)
+        read.read_all(asker, self.RELEASES, 2, seen.append)
+        self.assertEqual(seen, [1, 2, 3])
 
     def test_a_limit_spreads_over_companies(self):
         cases = [
