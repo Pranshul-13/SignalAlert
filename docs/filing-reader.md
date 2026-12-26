@@ -12,8 +12,11 @@ The test set has 270 real releases of 30 companies, filed from October 2024 to D
 | --- | ---: | ---: | --- |
 | Fixed rules, no language model | 77.6% | **70.5%** | 68% to 73% |
 | Amazon Nova 2 Lite, first prompt | 93.1% | not scored yet | |
+| Amazon Nova 2 Lite, second prompt | 93.5% | not scored yet | |
 
-On the altered copies of the development releases, Nova 2 Lite read 90.1% correctly and never reported the original figure, so it reads instead of remembering. Reading 90 releases and their altered copies cost $0.72. The prompt was improved after this run, so these numbers belong to the first version only.
+On the altered copies of the development releases, Nova 2 Lite read 90.1% correctly with the first prompt and 91.2% with the second. It never reported an original figure, so it reads instead of remembering. Each run read 90 releases and their altered copies, and cost about $0.73.
+
+The second prompt names the mistakes of the first run. Shareholders' equity rose from 85% to 94%, and net income fell from 99% to 95%. Operating cash flow stayed at 67%: when a table prints the quarter before the year to date, the model still takes the first column. The overall difference of two figures is too small to call an improvement.
 
 The rules were written by looking at the development companies only, and scored once on the others. By figure, on held-out companies: total assets 87%, diluted earnings per share 80%, cash 74%, shareholders' equity 68%, net income 66%, operating cash flow 66%, revenue 58%.
 
