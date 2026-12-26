@@ -12,7 +12,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from filing_reader import baseline, build, edgar, numbers, score  # noqa: E402
+from filing_reader import baseline, build, edgar, numbers, prompt, read, score  # noqa: E402
+from filing_reader.bedrock import Bedrock  # noqa: E402
 from filing_reader.truth import COMPANIES, Filings, accepted_values  # noqa: E402
 
 RELEASE = """<html><head><title>hidden 9,999</title></head><body>
@@ -354,6 +355,177 @@ class Score(unittest.TestCase):
         self.assertAlmostEqual(low, 0.8256, 3)
         self.assertAlmostEqual(high, 0.9448, 3)
         self.assertEqual(score.interval(0, 0), (0.0, 1.0))
+
+
+def figure(field, number, unit="millions", quote="q"):
+    return {"field": field, "number": number, "unit": unit, "quote": quote}
+
+
+def reply(*figures, stopped="end_turn", tokens=(1000, 100)):
+    text = json.dumps({"figures": figures})
+    return {
+        "text": text, "stopped": stopped, "input_tokens": tokens[0], "output_tokens": tokens[1]
+    }  # fmt: skip
+
+
+class Prompt(unittest.TestCase):
+    def test_converts_units(self):
+        text = reply(figure("revenue", 12_345), figure("diluted_eps", -1.52, "dollars"))["text"]
+        answers = prompt.parse(text)
+        self.assertEqual(answers["revenue"], {"value": 12_345e6, "quote": "q"})
+        self.assertEqual(answers["diluted_eps"]["value"], -1.52)
+
+    def test_accepts_text_around_the_json(self):
+        self.assertEqual(prompt.parse('Here:\n```json\n{"figures": []}\n```'), {})
+
+    def test_the_first_of_two_answers_counts(self):
+        answers = prompt.parse(reply(figure("cash", 1), figure("cash", 2))["text"])
+        self.assertEqual(answers["cash"]["value"], 1e6)
+
+    def test_rejects_other_forms(self):
+        for text in (
+            "no idea",
+            "}{",
+            "{broken}",
+            "{}",
+            '{"figures": {}}',
+            '{"figures": [1]}',
+            reply(figure("profit", 1))["text"],
+            reply(figure("cash", 1, "lakhs"))["text"],
+            reply(figure("cash", "1"))["text"],
+            reply(figure("cash", True))["text"],
+            reply(figure("cash", float("nan")))["text"],
+        ):
+            with self.assertRaises(ValueError, msg=text):
+                prompt.parse(text)
+
+    def test_names_every_figure(self):
+        for field in build.FIELDS:
+            self.assertIn(f"- {field}:", prompt.SYSTEM)
+
+
+class FakeModel:
+    def __init__(self, answer, name="fake"):
+        self.answer, self.name, self.asked = answer, name, []
+
+    def settings(self):
+        return {"model": self.name}
+
+    def ask(self, system, message, schema, max_tokens):
+        self.asked.append(message)
+        result = self.answer(message) if callable(self.answer) else self.answer
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+class Read(unittest.TestCase):
+    RELEASES = [("a", "original", "one"), ("a", "altered", "two"), ("b", "original", "three")]
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+
+    def run_model(self, model, limit=100.0, jobs=2):
+        # A dollar for each input token and nothing for output makes costs easy to follow.
+        self.budget = read.Budget(1e6, 0, limit)
+        return read.read_all(read.Asker(model, self.budget, self.directory), self.RELEASES, jobs)
+
+    def test_reads_every_release_in_order(self):
+        def answer(message):
+            return reply(figure("cash", len(message)), tokens=(1, 1))
+
+        rows, counts = self.run_model(FakeModel(answer), 1e6)
+        self.assertEqual([(r["id"], r["variant"]) for r in rows], [r[:2] for r in self.RELEASES])
+        for row, (_, _, text) in zip(rows, self.RELEASES):
+            self.assertEqual(row["answers"]["cash"]["value"], len(prompt.user_message(text)) * 1e6)
+        self.assertEqual(counts["read"], 3)
+        self.assertEqual(self.budget.spent, 3)
+
+    def test_never_pays_twice(self):
+        model = FakeModel(reply(tokens=(1, 1)))
+        first, _ = self.run_model(model, 1e6)
+        second, counts = self.run_model(model, 1e6)
+        self.assertEqual((len(model.asked), counts["new replies"]), (3, 0))
+        self.assertEqual((first, self.budget.spent), (second, 0))
+        self.run_model(FakeModel(reply(), name="other"), 1e6)
+        with mock.patch.object(prompt, "SYSTEM", "another prompt"):
+            self.run_model(model, 1e6)
+        self.assertEqual(len(model.asked), 6, "another prompt is another question")
+
+    def test_never_exceeds_the_limit(self):
+        each = max(read.input_tokens(prompt.user_message(t)) for _, _, t in self.RELEASES)
+        model = FakeModel(reply(tokens=(each, 1)))
+        rows, counts = self.run_model(model, limit=2.5 * each)
+        self.assertEqual((len(rows), len(model.asked)), (2, 2))
+        self.assertEqual(counts["not asked, because of the limit"], 1)
+        self.assertLessEqual(self.budget.spent, 2.5 * each)
+
+    def test_the_limit_covers_requests_under_way(self):
+        budget = read.Budget(1, 1, 100)
+        budget.reserve(60)
+        with self.assertRaises(read.OverBudget):
+            budget.reserve(60)
+        budget.settle(60, 10)
+        budget.reserve(60)
+        with self.assertRaises(read.OverBudget):
+            budget.reserve(31)
+
+    def test_bad_replies_count_as_no_answer(self):
+        for bad, outcome in (
+            ({**reply(), "text": "sorry"}, "not usable"),
+            (reply(figure("cash", 1), stopped="max_tokens"), "cut off"),
+        ):
+            rows, counts = self.run_model(FakeModel(bad, name=outcome), 1e6)
+            self.assertEqual(counts[outcome], 3)
+            self.assertEqual([r["answers"] for r in rows], [{}, {}, {}])
+
+    def test_an_error_stops_the_run(self):
+        model = FakeModel(PermissionError("no access"))
+        with self.assertRaises(PermissionError):
+            self.run_model(model, 1e6, jobs=1)
+        self.assertEqual(len(model.asked), 1)
+        self.assertEqual((self.budget.spent, self.budget.reserved), (0, 0))
+
+    def test_a_limit_spreads_over_companies(self):
+        cases = [
+            {"id": f"{ticker}-{i}", "ticker": ticker, "split": split}
+            for ticker, split in (("A", "dev"), ("B", "dev"), ("C", "test"))
+            for i in range(3)
+        ]
+        lines = "".join(json.dumps(c) + "\n" for c in cases)
+        (self.directory / "cases.jsonl").write_text(lines, encoding="utf-8")
+        for variant in read.VARIANTS:
+            (self.directory / variant).mkdir()
+            for c in cases:
+                (self.directory / variant / f"{c['id']}.txt").write_text(variant, encoding="utf-8")
+        releases = read.load(self.directory, "dev", 2)
+        self.assertEqual([r[0] for r in releases], ["A-0", "A-0", "B-0", "B-0"])
+        self.assertEqual([r[2] for r in releases[:2]], ["original", "altered"])
+        self.assertEqual(len(read.load(self.directory, "dev", None)), 12)
+
+
+class BedrockRequest(unittest.TestCase):
+    def test_request_and_reply(self):
+        client = mock.Mock()
+        client.converse.return_value = {
+            "output": {"message": {"content": [{"reasoningContent": {}}, {"text": "{}"}]}},
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 7, "outputTokens": 3},
+        }
+        result = Bedrock("m", "r", client=client).ask("s", "u", prompt.SCHEMA, 50)
+        self.assertEqual(
+            result, {"text": "{}", "stopped": "end_turn", "input_tokens": 7, "output_tokens": 3}
+        )
+        sent = client.converse.call_args.kwargs
+        self.assertEqual(sent["inferenceConfig"], {"maxTokens": 50})
+        form = sent["outputConfig"]["textFormat"]["structure"]["jsonSchema"]
+        self.assertEqual(json.loads(form["schema"]), prompt.SCHEMA)
+        Bedrock("m", "r", 0.0, False, client).ask("s", "u", prompt.SCHEMA, 50)
+        sent = client.converse.call_args.kwargs
+        self.assertEqual(sent["inferenceConfig"], {"maxTokens": 50, "temperature": 0.0})
+        self.assertNotIn("outputConfig", sent)
 
 
 if __name__ == "__main__":

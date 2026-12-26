@@ -43,6 +43,7 @@ python3 tools/check_sec_filings.py data/market data/sec
 python3 -m filing_reader.build --contact EMAIL
 python3 -m filing_reader.baseline --out out/baseline.jsonl
 python3 -m filing_reader.score out/baseline.jsonl
+python3 -m filing_reader.read --model ID --input-price X --output-price Y --dry-run   # Without --dry-run it costs money.
 python3 tests/filing_reader_test.py
 
 # Format, as CI checks it
@@ -71,10 +72,11 @@ CSV files -> reference/backtest.py repeats the run and compares
 - **`evaluate`** runs the ranking, the walk-forward version and an equal-weight benchmark over the same days with the same costs.
 - **`run_sweep`** runs many backtests on `parallel_for`. `FactorTable` computes factor scores once per date and shares them, because they don't depend on weights, positions or costs. `reality_check` corrects the best result for the number of tries.
 - **`reference/backtest.py`** is an independent, deliberately slow version of the engine. CTest runs it on every strategy, on generated markets and an imported one.
-- **`filing_reader/`** is a Python package beside the engine. It measures how well a program reads earnings releases. `docs/filing-reader.md` explains the test set and every number.
+- **`filing_reader/`** is a Python package beside the engine. It measures how well a program reads earnings releases. `docs/filing-reader.md` explains the test set and every number. `read.py` asks a model through a provider with `settings()` and `ask()`. `bedrock.py` is the only file that needs boto3.
 
 ## Rules that keep results honest
 
+- Never ask for, print or store a cloud key. The user runs paid models on their own computer.
 - In the filing reader, develop prompts and rules on the `dev` split only. Score the `test` split once, when they are final, and report that number.
 - Every row that can become public later than the date it describes has a `known_at`. Never infer availability from `date`, `effective` or `period_end`.
 - Never pass `PointInTimeStore`, `MarketData` or a delisting date to a scorer. A delisting reaches a strategy only as an announced corporate action.
