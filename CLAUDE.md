@@ -7,7 +7,7 @@ SignalForge is a C++20 engine that ranks stocks and backtests the ranking using 
 ## Commands
 
 ```bash
-cmake --preset release -DSIGNALFORGE_WERROR=ON   # Presets: debug, release, sanitize
+cmake --preset release -DSIGNALFORGE_WERROR=ON   # Presets: debug, release, sanitize, thread, benchmark
 cmake --build --preset release
 ctest --preset release
 
@@ -24,6 +24,14 @@ python3 reference/backtest.py out/demo
 ./build/release/signalforge evaluate --out out/evaluation
 python3 reference/backtest.py out/evaluation/walk_forward out/evaluation/market
 
+# Test many settings in parallel, with a check against luck
+./build/release/signalforge sweep --out out/sweep
+
+# Data races, and benchmarks
+cmake --preset thread && cmake --build --preset thread && ctest --preset thread
+cmake --preset benchmark && cmake --build --preset benchmark
+./build/benchmark/benchmarks/signalforge_benchmarks --benchmark_filter=Sweep
+
 # After changing the evaluation: t-statistics must average 0 when there is no signal
 python3 tools/check_evaluation.py build/release/signalforge --securities 200 --signal 0 --half-spread 0 --impact 0
 
@@ -35,7 +43,7 @@ python3 tools/check_sec_filings.py data/market data/sec
 git ls-files '*.cpp' '*.hpp' | xargs clang-format-18 -i
 ```
 
-CI builds the `release` and `sanitize` presets with GCC 13 and Clang 18, with warnings as errors, and checks formatting with clang-format 18. Run `release`, `sanitize` and the formatter before pushing. The Clang sanitizer build also needs `libclang-rt-18-dev`. To change compiler, set `CC` and `CXX` and delete that preset's folder in `build/` first.
+CI builds the `release` and `sanitize` presets with GCC 13 and Clang 18, with warnings as errors, and checks formatting with clang-format 18. It also runs the parallel tests under ThreadSanitizer, and the benchmarks on pull requests. Run `release`, `sanitize`, `thread` and the formatter before pushing. The Clang sanitizer build also needs `libclang-rt-18-dev`. To change compiler, set `CC` and `CXX` and delete that preset's folder in `build/` first.
 
 Source and test files are listed by name in `CMakeLists.txt` and `tests/CMakeLists.txt`, so add new ones there.
 
@@ -55,6 +63,7 @@ CSV files -> reference/backtest.py repeats the run and compares
 - **`score_factors`** in `ranking.cpp` computes the 18 factors and four group scores. `docs/ranking.md` holds the exact rules.
 - **`make_ranker`** in `strategy.cpp` builds each strategy. The walk-forward one remembers earlier decisions, so make a new one for every backtest.
 - **`evaluate`** runs the ranking, the walk-forward version and an equal-weight benchmark over the same days with the same costs.
+- **`run_sweep`** runs many backtests on `parallel_for`. `FactorTable` computes factor scores once per date and shares them, because they don't depend on weights, positions or costs. `reality_check` corrects the best result for the number of tries.
 - **`reference/backtest.py`** is an independent, deliberately slow version of the engine. CTest runs it on every strategy, on generated markets and an imported one.
 
 ## Rules that keep results honest
@@ -73,6 +82,9 @@ CSV files -> reference/backtest.py repeats the run and compares
 
 - Use `signalforge::Random`, not `<random>` distributions, which differ between standard libraries.
 - In the market generator, each kind of event draws from its own `Stream`. Give a new kind its own stream, added at the end of the enum, so existing seeds keep their data.
+- Results must be byte-identical at every thread count. In `parallel_for`, write only to a place of the index's own, combine results in index order, and give each index its own `Random` stream.
+- Anything that affects factor scores must be part of `FactorTable`'s inputs or its eligibility check.
+- Never quote the best row of a sweep without its reality check.
 - Iterate in a defined order wherever floating-point sums are involved. This is why positions are in a `std::map`.
 
 ## Known limits
