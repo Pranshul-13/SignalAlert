@@ -2,7 +2,7 @@
 
 Companies announce results in a press release, days or weeks before the full quarterly report. A language model can read figures from the release on the same day. This part measures how often it reads them correctly.
 
-**Status:** the test set, the scoring and a rule-based reader work on real filings. The connection to language models is built and tested with a stand-in. No real model has been measured yet.
+**Status:** the test set, the scoring and a rule-based reader work on real filings. A first language model, Amazon Nova 2 Lite, has read the development companies. No model has been scored on the held-out companies yet.
 
 ## Results so far
 
@@ -11,6 +11,9 @@ The test set has 270 real releases of 30 companies, filed from October 2024 to D
 | Reader | Development, 10 companies | Held out, 20 companies | 95% interval, held out |
 | --- | ---: | ---: | --- |
 | Fixed rules, no language model | 77.6% | **70.5%** | 68% to 73% |
+| Amazon Nova 2 Lite, first prompt | 93.1% | not scored yet | |
+
+On the altered copies of the development releases, Nova 2 Lite read 90.1% correctly and never reported the original figure, so it reads instead of remembering. Reading 90 releases and their altered copies cost $0.72. The prompt was improved after this run, so these numbers belong to the first version only.
 
 The rules were written by looking at the development companies only, and scored once on the others. By figure, on held-out companies: total assets 87%, diluted earnings per share 80%, cash 74%, shareholders' equity 68%, net income 66%, operating cash flow 66%, revenue 58%.
 
@@ -59,7 +62,7 @@ The 95% interval is Wilson's. It treats answers as independent, although figures
 
 Models will run through **Amazon Bedrock**, which offers models of several companies behind one interface. Comparing their accuracy and cost on the same releases is the goal. Each provider sits behind a small interface, so Azure or a model on the user's own computer can be added.
 
-The model copies each number as printed, with its unit and a quote. The program does the arithmetic, because models make mistakes with zeros. The prompt is in `filing_reader/prompt.py`.
+The model copies each number as printed, with its unit and a quote. The program does the arithmetic, because models make mistakes with zeros. A figure that it can't use, such as one with an unknown unit, counts as missing, and the rest of the reply still counts. The prompt is in `filing_reader/prompt.py`.
 
 Three things protect the budget:
 
@@ -110,7 +113,7 @@ $env:AWS_BEARER_TOKEN_BEDROCK = [Net.NetworkCredential]::new("", $key).Password
 python -m filing_reader.read --model MODEL_ID --input-price 0.25 --output-price 1.25 --limit 2 --max-cost 0.50 --out out/try.jsonl
 ```
 
-If the model doesn't support JSON schemas, add `--no-schema`.
+If the model doesn't support JSON schemas, such as Amazon Nova 2 Lite, add `--no-schema`. Accounts made with the new AWS sign-up have one fixed region. If it is Ohio, make the key there and add `--region us-east-2`.
 
 **6. Read all development companies, and score the answers.**
 
