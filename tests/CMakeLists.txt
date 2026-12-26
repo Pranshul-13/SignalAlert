@@ -81,7 +81,7 @@ set(directory ${CMAKE_CURRENT_BINARY_DIR}/import)
 set(script ${CMAKE_CURRENT_SOURCE_DIR}/sharadar_round_trip.py)
 add_test(NAME import.generate
          COMMAND signalforge generate --out ${directory}/original --securities 40 --days 750
-                 --seed 5 --split-rate 0.5 --delisting-rate 0 --restatement-rate 0.3)
+                 --seed 5 --split-rate 0.5 --delisting-rate 0.3 --restatement-rate 0.3)
 add_test(NAME import.write
          COMMAND Python3::Interpreter ${script} write ${directory}/original ${directory}/tables)
 add_test(NAME import.run
@@ -92,6 +92,15 @@ add_test(NAME import.compare
 add_test(NAME import.reference
          COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/reference/backtest.py
                  ${directory}/backtest)
+add_test(NAME import.rank
+         COMMAND signalforge backtest --from ${directory}/tables --out ${directory}/ranked
+                 --strategy walk_forward --rebalance 10 --delisting-loss 0.4)
+add_test(NAME import.rank_reference
+         COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/reference/backtest.py
+                 ${directory}/ranked)
+set_tests_properties(import.rank PROPERTIES FIXTURES_REQUIRED import_tables
+                                            FIXTURES_SETUP import_ranked)
+set_tests_properties(import.rank_reference PROPERTIES FIXTURES_REQUIRED import_ranked)
 set_tests_properties(import.generate PROPERTIES FIXTURES_SETUP import_original)
 set_tests_properties(import.write PROPERTIES FIXTURES_REQUIRED import_original
                                              FIXTURES_SETUP import_tables)

@@ -6,7 +6,8 @@ Usage: sharadar_round_trip.py write MARKET_DIR TABLES_DIR
 
 `write` rewrites the output of `signalforge generate` the way Sharadar would publish it, with prices,
 volumes, dividends and share counts restated for later splits. `compare` checks that importing those
-tables gives the original market back. The market must not contain delistings.
+tables gives the original market back. Some securities are first halted for a few days, twice each,
+the second time just before their last day.
 """
 
 import csv
@@ -26,14 +27,47 @@ def write(path, rows):
         writer.writerows(rows)
 
 
+def halt(bars):
+    """Removes some days of trading from every third security."""
+    by_security = {}
+    for bar in bars:
+        by_security.setdefault(bar["security_id"], []).append(bar)
+    kept = []
+    for security, rows in by_security.items():
+        if int(security) % 3 == 0 and len(rows) > 40:
+            middle = len(rows) // 2
+            rows = rows[:middle] + rows[middle + 8 : -4] + rows[-1:]
+        kept += rows
+    return kept
+
+
+def endings(security, paid):
+    """How Sharadar could describe a delisting: the action and value of each row."""
+    if paid is None:
+        reason = "bankruptcyliquidation" if int(security) % 2 else "regulatorydelisting"
+        return [("delisted", 100), (reason, 100)]
+    # The original pays exactly the last close, so any way of paying must give the same.
+    terms = [("acquisitioncash", paid)] if int(security) % 2 else [("acquisitionstock", 0.5)]
+    return [("delisted", 100), ("acquisitionby", 100), *terms]
+
+
 class Market:
-    def __init__(self, directory):
+    def __init__(self, directory, halted=False):
         self.securities = read(directory / "securities.csv")
         self.tickers = read(directory / "tickers.csv")
         self.bars = read(directory / "bars.csv")
+        if halted:
+            self.bars = halt(self.bars)
+        self.last_day = {b["security_id"]: b["date"] for b in self.bars}
         self.actions = read(directory / "actions.csv")
         self.statements = read(directory / "statements.csv")
-        self.current = {t["security_id"]: t["ticker"] for t in self.tickers if not t["to"]}
+        # Sharadar numbers the tickers of delisted companies, because they may be reused.
+        self.current = {
+            t["security_id"]: t["ticker"] + (t["security_id"] if s["delisted"] else "")
+            for s in self.securities
+            for t in self.tickers
+            if t["security_id"] == s["security_id"] and t["to"] == s["delisted"]
+        }
 
     def later_splits(self, security, date):
         ratio = 1.0
@@ -53,7 +87,7 @@ def write_tables(market, directory):
                 "permaticker": s["security_id"],
                 "ticker": market.current[s["security_id"]],
                 "name": 'A "Made-up" Company, Inc.',
-                "isdelisted": "N",
+                "isdelisted": "Y" if s["delisted"] else "N",
                 "sector": s["sector"],
                 "firstpricedate": s["listed"],
             }
@@ -78,11 +112,17 @@ def write_tables(market, directory):
     actions = []
     for a in market.actions:
         security, date = a["security_id"], a["effective"]
+        if a["type"] in ("cash_merger", "bankruptcy"):
+            paid = float(a["value"]) if a["type"] == "cash_merger" else None
+            for kind, value in endings(security, paid):
+                actions.append((market.last_day[security], kind, security, value, ""))
+            continue
         split = a["type"] == "split"
         value = float(a["value"]) / (1 if split else market.later_splits(security, date))
         actions.append((date, "split" if split else "dividend", security, value, ""))
+    delisted = {s["security_id"]: s["delisted"] for s in market.securities}
     for old in market.tickers:
-        if old["to"]:
+        if old["to"] and old["to"] != delisted[old["security_id"]]:
             actions.append(
                 (old["to"], "tickerchangefrom", old["security_id"], "", old["ticker"])
             )
@@ -130,7 +170,10 @@ def compare(original, imported):
                 sys.exit(f"{name} differ:\n  original {a}\n  imported {b}")
         print(f"{name}: {len(rows)} rows match")
 
-    check("securities", original.securities, imported.securities, ("security_id", "listed"))
+    check("securities", original.securities, imported.securities, ("security_id", "listed", "delisted"))
+    last = {t["security_id"]: t for t in original.tickers}
+    for security, name in original.current.items():
+        last[security]["ticker"] = name
     check("tickers", original.tickers, imported.tickers, ("security_id", "ticker", "from", "to"))
     check(
         "bars",
@@ -148,8 +191,13 @@ def compare(original, imported):
         ("security_id", "type", "effective"),
         ("value",),
     )
-    if not any(a["type"] == "split" for a in original.actions):
-        sys.exit("the market has no splits, so this shows little")
+    if {a["type"] for a in original.actions} != {
+        "split",
+        "cash_dividend",
+        "cash_merger",
+        "bankruptcy",
+    }:
+        sys.exit("the market lacks some kind of action, so this shows little")
     figures = [k for k in original.statements[0] if k != "known_at"]
     check("statements", original.statements, imported.statements, figures)
     for a, b in zip(original.statements, imported.statements):
@@ -160,7 +208,7 @@ def compare(original, imported):
 def main():
     if len(sys.argv) != 4 or sys.argv[1] not in ("write", "compare"):
         sys.exit(__doc__)
-    market, other = Market(Path(sys.argv[2])), Path(sys.argv[3])
+    market, other = Market(Path(sys.argv[2]), halted=True), Path(sys.argv[3])
     if sys.argv[1] == "write":
         write_tables(market, other)
     else:
