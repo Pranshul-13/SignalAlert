@@ -2,7 +2,7 @@
 
 A stock research engine in C++20. It ranks stocks and backtests the ranking using only what was known on each simulated day.
 
-> **Status: early development.** It can rank stocks on 18 factors, backtest the ranking and compare it with a benchmark, and a separate Python version checks every trade. Real prices and company financials can be imported, and were checked against SEC filings. There are no meaningful results on real stocks yet, because the free data sample holds only companies that survived. The filing reader and the daily report are planned.
+> **Status: early development.** It can rank stocks on 18 factors, backtest the ranking, compare it with a benchmark and test many settings in parallel, and a separate Python version checks every trade. Real prices and company financials can be imported, and were checked against SEC filings. There are no meaningful results on real stocks yet, because the free data sample holds only companies that survived. The filing reader and the daily report are planned.
 
 ## Build and run
 
@@ -53,6 +53,18 @@ With nothing to find, the ranking trails the benchmark by its trading costs. Wit
 ```bash
 python3 tools/check_evaluation.py build/release/signalforge --securities 200 --signal 0
 ```
+
+### Try many settings at once
+
+```bash
+./build/release/signalforge sweep --out out/sweep
+```
+
+`sweep` runs every combination of six weightings, three numbers of holdings and three trading intervals in parallel. The results are identical at every thread count.
+
+It then checks whether the best of them is better than luck. On the default market, the best of 54 backtests has a 1.0% chance of looking that good without skill if it were the only one tried. After counting all 54, the chance is 18.6%, so it proves nothing.
+
+With 500 stocks over ten years, a sweep takes 1.2 seconds on a 2-core machine with 4 hardware threads, against 23.2 seconds on one thread without sharing factor scores between backtests. [docs/performance.md](docs/performance.md) has the measurements and how to repeat them.
 
 ### Run a backtest
 
@@ -137,7 +149,7 @@ flowchart LR
 
 ## How it is checked
 
-All of these run in CI except determinism, which arrives with parallel runs in milestone 5.
+All of these run in CI.
 
 | Test | What must hold |
 | --- | --- |
@@ -145,7 +157,7 @@ All of these run in CI except determinism, which arrives with parallel runs in m
 | Future scramble | Randomizing all data after day T leaves every decision up to T unchanged |
 | Planted signal | The engine and the evaluation find a signal hidden in synthetic data, and find none in pure noise |
 | Accounting | Trades and corporate actions alone explain the cash and holdings of every day, and splits and dividends create no profit |
-| Determinism | Results are identical at every thread count |
+| Determinism | A sweep writes identical files at every thread count, and ThreadSanitizer finds no data races |
 
 ## Roadmap
 
@@ -157,13 +169,13 @@ Each milestone must pass its check before the next one starts.
 | ☑ | **2. Backtester** on synthetic data, with the Python reference | Reference, scramble and accounting tests pass |
 | ☑ | **3. Real market data** | Sampled values match the original SEC filings |
 | ☑ | **4. Factors and ranking** | One command produces the full evaluation |
-| ☐ | **5. Performance:** benchmarks and parallel parameter sweeps | Someone else can reproduce the synthetic results |
+| ☑ | **5. Performance:** benchmarks and parallel parameter sweeps | Someone else can reproduce the synthetic results |
 | ☐ | **6. Filing reader** | Accuracy is reported on filings held out from prompt tuning |
 | ☐ | **7. Daily report** | To be defined |
 
 ## Tools
 
-C++20, CMake and GoogleTest are in use. Google Benchmark and DuckDB will follow. Python is used only for the reference backtester and experiments. The target environment is Ubuntu, including WSL2.
+C++20, CMake, GoogleTest and Google Benchmark are in use. DuckDB may follow. Python is used only for the reference backtester and experiments. The target environment is Ubuntu, including WSL2.
 
 ## Data
 
