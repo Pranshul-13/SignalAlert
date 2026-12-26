@@ -8,6 +8,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "market_fixtures.hpp"
@@ -137,6 +138,22 @@ TEST(Factors, Momentum) {
   // The last 14 days hold a fall of 25% and a rise of 20%.
   expect_value(market, "rsi_14d", 100 * 0.2 / 0.45);
   expect_value(market, "low_drawdown", -0.25);
+}
+
+// A return over n days includes the change n - 1 days ago, but not the one before it.
+TEST(Factors, WindowsHaveTheirExactLength) {
+  const auto with_change = [](int days_ago, std::string_view name) {
+    HandMarket market = one_stock();
+    market.reprice(1, kLast - days_ago, 20);
+    return value(score(market)[0], name).value();
+  };
+  for (const auto& [name, days] :
+       {std::pair{"return_5d", 5}, {"return_21d", 21}, {"return_63d", 63}}) {
+    EXPECT_NEAR(with_change(days - 1, name), 1, 1e-12) << name;
+    EXPECT_NEAR(with_change(days, name), 0, 1e-12) << name;
+  }
+  EXPECT_EQ(with_change(13, "rsi_14d"), 100);
+  EXPECT_EQ(with_change(14, "rsi_14d"), 50);
 }
 
 TEST(Factors, DividendsCountAsReturn) {

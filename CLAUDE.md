@@ -19,6 +19,14 @@ ctest --preset release -R '^reference\.eventful'
 ./build/release/signalforge backtest --out out/demo --days 750
 python3 reference/backtest.py out/demo
 
+# Rank stocks, or compare the ranking with a benchmark and check one strategy
+./build/release/signalforge rank --out out/rank
+./build/release/signalforge evaluate --out out/evaluation
+python3 reference/backtest.py out/evaluation/walk_forward out/evaluation/market
+
+# After changing the evaluation: t-statistics must average 0 when there is no signal
+python3 tools/check_evaluation.py build/release/signalforge --securities 200 --signal 0 --half-spread 0 --impact 0
+
 # Import real data that is already in data/sharadar, then check it against SEC filings
 ./build/release/signalforge import --from data/sharadar --out data/market
 python3 tools/check_sec_filings.py data/market data/sec
@@ -35,7 +43,7 @@ Source and test files are listed by name in `CMakeLists.txt` and `tests/CMakeLis
 
 ```
 generate_synthetic_market or load_sharadar -> MarketData -> validate -> PointInTimeStore
-PointInTimeStore -> as_of(cutoff) -> MarketView -> Scorer -> run_backtest -> CSV files
+PointInTimeStore -> as_of(cutoff) -> MarketView -> Ranker -> run_backtest -> CSV files
 CSV files -> reference/backtest.py repeats the run and compares
 ```
 
@@ -43,8 +51,11 @@ CSV files -> reference/backtest.py repeats the run and compares
 - **`load_sharadar`** converts vendor tables to `MarketData`. Sharadar restates history for later splits, so the importer converts prices, volumes, dividends and share counts back to what was true on the day. `sharadar.hpp` lists the approximations. CTest checks it by a round trip through a generated market.
 - **`PointInTimeStore`** owns the data and has two audiences. Strategies may only use `as_of(cutoff)`, which returns a `MarketView`. `bar_on()` and `actions_on()` are for the simulator, because they expose the current day.
 - **`run_backtest`** runs each day in a fixed order: corporate actions, fills at the open, valuation at the close, then scoring and queuing orders for the next open. The order is what stops a decision from using the price it trades at.
-- **`Scorer`** is a function of `(MarketView, SecurityId)` that returns an optional score. New ranking logic plugs in here. `net_margin_score` exists only to test the engine.
-- **`reference/backtest.py`** is an independent, deliberately slow version of the engine. CTest runs it on four generated markets and one imported one.
+- **`Ranker`** scores all eligible securities together, because factors are compared between stocks. `Scorer` scores one at a time and is wrapped by `score_each`. `net_margin_score` exists only to test the engine.
+- **`score_factors`** in `ranking.cpp` computes the 18 factors and four group scores. `docs/ranking.md` holds the exact rules.
+- **`make_ranker`** in `strategy.cpp` builds each strategy. The walk-forward one remembers earlier decisions, so make a new one for every backtest.
+- **`evaluate`** runs the ranking, the walk-forward version and an equal-weight benchmark over the same days with the same costs.
+- **`reference/backtest.py`** is an independent, deliberately slow version of the engine. CTest runs it on every strategy, on generated markets and an imported one.
 
 ## Rules that keep results honest
 
@@ -53,7 +64,9 @@ CSV files -> reference/backtest.py repeats the run and compares
 - Key everything by `SecurityId`. Tickers are renamed and reused.
 - Prices are as traded, not adjusted for splits or dividends. The simulator applies corporate actions to holdings and to queued orders.
 - A restatement is a new row with a higher `revision`. Never overwrite the first-reported figures.
-- A change to trading behavior goes into both `src/backtester.cpp` and `reference/backtest.py`. Write the Python from the intended rule, not by translating the C++, or both will share the same bug. Never loosen its tolerance to make a test pass.
+- A change to trading or ranking goes into both the C++ and `reference/backtest.py`. For ranking, change `docs/ranking.md` first. Write the Python from the intended rule, not by translating the C++, or both will share the same bug. Never loosen its tolerance to make a test pass.
+- Do not tune the default weights, factors or thresholds on results. Any choice made from data belongs in the walk-forward strategy, which only sees periods that have ended.
+- `shares_outstanding` is as of `known_at`, not `period_end`. Market value must apply only the splits after that.
 - Do not weaken `FutureScramble`, `PlantedSignal` or `BacktestAccounting`. If one fails, suspect the engine first. When adding a field to a model, extend `scramble_after` in `tests/backtester_property_test.cpp` to cover it.
 
 ## Reproducibility
