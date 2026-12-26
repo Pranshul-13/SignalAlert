@@ -39,6 +39,12 @@ python3 tools/check_evaluation.py build/release/signalforge --securities 200 --s
 ./build/release/signalforge import --from data/sharadar --out data/market
 python3 tools/check_sec_filings.py data/market data/sec
 
+# Filing reader: build the test set, read it with fixed rules, score the answers
+python3 -m filing_reader.build --contact EMAIL
+python3 -m filing_reader.baseline --out out/baseline.jsonl
+python3 -m filing_reader.score out/baseline.jsonl
+python3 tests/filing_reader_test.py
+
 # Format, as CI checks it
 git ls-files '*.cpp' '*.hpp' | xargs clang-format-18 -i
 ```
@@ -66,8 +72,11 @@ CSV files -> reference/backtest.py repeats the run and compares
 - **`run_sweep`** runs many backtests on `parallel_for`. `FactorTable` computes factor scores once per date and shares them, because they don't depend on weights, positions or costs. `reality_check` corrects the best result for the number of tries.
 - **`reference/backtest.py`** is an independent, deliberately slow version of the engine. CTest runs it on every strategy, on generated markets and an imported one.
 
+- **`filing_reader/`** is a Python package beside the engine. It measures how well a program reads earnings releases. `docs/filing-reader.md` explains the test set and every number.
+
 ## Rules that keep results honest
 
+- In the filing reader, develop prompts and rules on the `dev` split only. Score the `test` split once, when they are final, and report that number.
 - Every row that can become public later than the date it describes has a `known_at`. Never infer availability from `date`, `effective` or `period_end`.
 - Never pass `PointInTimeStore`, `MarketData` or a delisting date to a scorer. A delisting reaches a strategy only as an announced corporate action.
 - Key everything by `SecurityId`. Tickers are renamed and reused.
@@ -96,6 +105,7 @@ CSV files -> reference/backtest.py repeats the run and compares
 - A stock can be held on days when it does not trade. It is then worth its last close, less any split or dividend since, in both the engine and the reference.
 - Session times are fixed in UTC and ignore daylight saving. The importer stamps every bar 21:00 UTC, and `validate()` rejects earlier times.
 - Sharadar gives no announcement dates for splits and dividends, so they count as known from the start of the day they take effect. Filings count as known from the day after they were filed.
+- The filing reader has only been tested on made-up filings. Check real press releases by eye before trusting its counts.
 - Statements are quarterly. A trailing-year figure needs four consecutive quarters.
 - Prices are as traded, so any return over several days must be adjusted with the splits and dividends in the `MarketView`.
 
@@ -104,7 +114,7 @@ CSV files -> reference/backtest.py repeats the run and compares
 Where the original project specification differs from the README, the README wins.
 
 - The core must work with every language model integration disabled. Model output never changes a score.
-- The AI feature is the filing reader, not a semantic news cache.
+- The AI feature is the filing reader, not a semantic news cache. Models run through Amazon Bedrock first, behind an interface that another provider can implement. Tests and CI must not need a model or a key.
 - Models are keyed by `SecurityId`, although the specification uses tickers.
 - Simulation is daily. Do not build an order book from daily bars.
 - Python is for the reference, data tools and experiments, not the engine.
