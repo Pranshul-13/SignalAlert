@@ -11,6 +11,7 @@
 #include "signalforge/backtest_export.hpp"
 #include "signalforge/backtester.hpp"
 #include "signalforge/random.hpp"
+#include "signalforge/strategy.hpp"
 #include "signalforge/validation.hpp"
 
 // Properties that must hold on whole synthetic markets.
@@ -143,6 +144,10 @@ MarketData scramble_after(const MarketData& original, Date last, std::uint64_t s
     if (f.known_at <= cutoff) continue;
     f.revenue = random.uniform(1, 1e9);
     f.net_income = random.uniform(-1e9, 1e9);
+    f.free_cash_flow = random.uniform(-1e9, 1e9);
+    f.total_debt = random.uniform(0, 1e9);
+    f.shareholders_equity = random.uniform(-1e8, 1e9);
+    f.shares_outstanding = random.integer(1, 1'000'000'000);
   }
   return data;
 }
@@ -190,7 +195,29 @@ TEST(FutureScramble, LeavesThePastByteIdentical) {
   }
 }
 
-// The test above is only worth something if it catches a strategy that cheats.
+TEST(FutureScramble, LeavesPastRankingsByteIdentical) {
+  const MarketData data = generate_synthetic_market(eventful_config());
+  BacktestConfig config;
+  config.rebalance_days = 3;
+  for (const auto kind : {StrategyKind::kRanking, StrategyKind::kWalkForward}) {
+    StrategyConfig strategy;
+    strategy.kind = kind;
+    const auto run = [&](const MarketData& market) {
+      return run_backtest(PointInTimeStore{market}, make_ranker(strategy), config);
+    };
+    const auto original = run(data);
+    for (int day = 700; day < 715; ++day) {
+      const Date last = data.calendar[static_cast<std::size_t>(day)];
+      const auto rerun = run(scramble_after(data, last, static_cast<std::uint64_t>(day)));
+      const SplitTables before = split_at(original, last);
+      const SplitTables now = split_at(rerun, last);
+      EXPECT_TRUE(before.until == now.until) << "the future changed the past at day " << day;
+      EXPECT_FALSE(before.after == now.after) << "the scramble changed nothing at day " << day;
+    }
+  }
+}
+
+// The tests above are only worth something if they catch a strategy that cheats.
 TEST(FutureScramble, CatchesAStrategyThatPeeks) {
   const MarketData data = generate_synthetic_market(eventful_config());
   const Date last = data.calendar[500];

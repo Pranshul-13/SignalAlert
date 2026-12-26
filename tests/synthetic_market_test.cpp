@@ -112,6 +112,26 @@ TEST(SyntheticMarket, MergerPaysTheFinalClose) {
   }
 }
 
+// Checked against prices: a company's value must not jump when a split falls near a publication.
+TEST(SyntheticMarket, ShareCountsReflectSplitsUpToPublication) {
+  const MarketData data = generate_synthetic_market(eventful_config());
+  std::map<SecurityId, double> original;  // Shares before any split.
+  int between = 0;                        // Splits after the quarter ended but before publication.
+  for (const FinancialStatement& f : data.statements) {
+    double ratio = 1;
+    for (const CorporateAction& a : data.actions) {
+      if (a.security != f.security || a.type != CorporateActionType::kSplit) continue;
+      if (a.effective + kMarketOpen > f.known_at) continue;
+      ratio *= a.value;
+      if (a.effective > f.period_end) ++between;
+    }
+    const double shares = static_cast<double>(f.shares_outstanding) / ratio;
+    const auto [known, inserted] = original.emplace(f.security, shares);
+    ASSERT_NEAR(shares, known->second, 1e-6 * shares) << "security " << f.security.value;
+  }
+  EXPECT_GT(between, 5) << "nothing to tell the two dates apart";
+}
+
 TEST(SyntheticMarket, RestatementKeepsTheOriginalRow) {
   const MarketData data = generate_synthetic_market(eventful_config());
   std::map<std::pair<SecurityId, Date>, FinancialStatement> originals;

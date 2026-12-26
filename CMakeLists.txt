@@ -28,10 +28,13 @@ add_library(signalforge_core
   src/backtester.cpp
   src/csv_export.cpp
   src/csv_reader.cpp
+  src/evaluation.cpp
   src/file_util.cpp
   src/point_in_time.cpp
   src/random.cpp
+  src/ranking.cpp
   src/sharadar.cpp
+  src/strategy.cpp
   src/synthetic_market.cpp
   src/time.cpp
   src/validation.cpp)

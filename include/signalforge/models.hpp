@@ -67,7 +67,7 @@ struct FinancialStatement {
   double free_cash_flow = 0;
   double total_debt = 0;
   double shareholders_equity = 0;
-  std::int64_t shares_outstanding = 0;
+  std::int64_t shares_outstanding = 0;  // As of known_at, so it reflects splits up to then.
 };
 
 struct MarketData {

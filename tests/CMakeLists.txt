@@ -13,8 +13,10 @@ add_executable(signalforge_tests
   backtester_property_test.cpp
   backtester_test.cpp
   csv_export_test.cpp
+  evaluation_test.cpp
   point_in_time_test.cpp
   random_test.cpp
+  ranking_test.cpp
   sharadar_test.cpp
   synthetic_market_test.cpp
   time_test.cpp
@@ -27,6 +29,11 @@ add_test(NAME cli.generate
          COMMAND signalforge generate --out ${CMAKE_CURRENT_BINARY_DIR}/cli --securities 5 --days 30)
 add_test(NAME cli.rejects_unknown_option COMMAND signalforge generate --bogus 1)
 set_tests_properties(cli.rejects_unknown_option PROPERTIES WILL_FAIL ON)
+
+add_test(NAME cli.rank COMMAND signalforge rank --out ${CMAKE_CURRENT_BINARY_DIR}/rank --days 400)
+set_tests_properties(cli.rank PROPERTIES PASS_REGULAR_EXPRESSION "Lowest scores")
+add_test(NAME cli.rejects_bad_weights COMMAND signalforge rank --out x --weights 1,2,3)
+set_tests_properties(cli.rejects_bad_weights PROPERTIES WILL_FAIL ON)
 
 add_test(NAME cli.rejects_mixed_sources COMMAND signalforge backtest --out x --from y --seed 1)
 set_tests_properties(cli.rejects_mixed_sources PROPERTIES WILL_FAIL ON)
@@ -50,6 +57,23 @@ add_reference_test(large --days 500 --seed 3 --cash 50000000 --positions 10 --re
                    --impact 0.2)
 # Small ones leave little room for rounding share counts.
 add_reference_test(small --days 500 --seed 4 --cash 5000 --positions 5 --rebalance 7)
+# Splits, restatements and delistings all affect the factors.
+set(eventful --days 750 --securities 60 --seed 2 --split-rate 0.8 --delisting-rate 0.3
+    --restatement-rate 0.5 --delisting-loss 0.3 --rebalance 10)
+add_reference_test(ranking --strategy ranking ${eventful})
+add_reference_test(walk_forward --strategy walk_forward ${eventful})
+add_reference_test(equal --strategy equal ${eventful})
+
+# The evaluation shares one market between its strategies.
+set(directory ${CMAKE_CURRENT_BINARY_DIR}/evaluation)
+add_test(NAME evaluation.run COMMAND signalforge evaluate --out ${directory} --securities 60)
+set_tests_properties(evaluation.run PROPERTIES FIXTURES_SETUP evaluation)
+foreach(strategy ranking walk_forward benchmark)
+  add_test(NAME evaluation.${strategy}.match
+           COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/reference/backtest.py
+                   ${directory}/${strategy} ${directory}/market)
+  set_tests_properties(evaluation.${strategy}.match PROPERTIES FIXTURES_REQUIRED evaluation)
+endforeach()
 
 # A generated market, rewritten the way Sharadar publishes data, must survive being imported. The
 # reference then repeats a backtest on the imported market.
