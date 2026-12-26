@@ -2,7 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <stdexcept>
 #include <vector>
 
@@ -76,6 +79,32 @@ TEST(Evaluate, FindsNothingInPureNoise) {
     EXPECT_LT(std::abs(e.ranking_comparison.t_statistic), 3) << "seed " << seed;
     EXPECT_LT(std::abs(e.walk_forward_comparison.t_statistic), 3) << "seed " << seed;
   }
+}
+
+TEST(Evaluate, ChoosesTheBestWeightsSoFar) {
+  const Evaluation e = evaluate_market(market_with_signal(0.002, 2));
+  ASSERT_GT(e.periods.size(), 13U);
+  EXPECT_NE(e.periods[12].choice, 0U) << "this seed no longer tests when choosing starts";
+  std::array<double, kChoiceCount> sums{};
+  for (std::size_t i = 0; i < e.periods.size(); ++i) {
+    const auto best = static_cast<std::size_t>(std::ranges::max_element(sums) - sums.begin());
+    EXPECT_EQ(e.periods[i].choice, i < 12 ? 0 : best) << "period " << i;
+    if (!e.periods[i].correlations) break;
+    for (std::size_t c = 0; c < kChoiceCount; ++c) sums[c] += e.periods[i].correlations->choices[c];
+  }
+}
+
+// Without price movement no choice of weights is better, and the first one must win the tie.
+TEST(Evaluate, KeepsTheDefaultWeightsOnATie) {
+  SyntheticMarketConfig market = market_with_signal(0, 1);
+  market.market_volatility = 0;
+  market.stock_volatility = 0;
+  market.dividend_payer_share = 0;
+  market.annual_delisting_probability = 0;
+  market.annual_split_probability = 0;
+  const Evaluation e = evaluate_market(market);
+  ASSERT_GT(e.ended_periods, 12);
+  for (const Period& p : e.periods) EXPECT_EQ(p.choice, 0U);
 }
 
 TEST(Evaluate, StartsEveryStrategyAfterTheWarmUp) {

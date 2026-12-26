@@ -2,7 +2,7 @@
 
 A stock research engine in C++20. It ranks stocks and backtests the ranking using only what was known on each simulated day.
 
-> **Status: early development.** The synthetic market generator and the backtester exist, and a separate Python version checks every trade. Real prices and company financials can be imported, and were checked against SEC filings. The full ranking and the reports described below are planned, so there are no meaningful results on real stocks yet.
+> **Status: early development.** It can rank stocks on 18 factors, backtest the ranking and compare it with a benchmark, and a separate Python version checks every trade. Real prices and company financials can be imported, and were checked against SEC filings. There are no meaningful results on real stocks yet, because the importer does not support delisted companies. The filing reader and the daily report are planned.
 
 ## Build and run
 
@@ -27,6 +27,33 @@ Generate a synthetic market:
 
 This writes CSV files for the calendar, securities, tickers, price bars, corporate actions and financial statements, plus a `manifest.json` with the settings and a content hash. The same settings give the same hash for a given build.
 
+### Rank stocks and evaluate the ranking
+
+```bash
+./build/release/signalforge rank --out out/rank
+./build/release/signalforge evaluate --out out/evaluation
+python3 reference/backtest.py out/evaluation/ranking out/evaluation/market
+```
+
+`rank` lists the highest and lowest scores on the market's last day and writes every factor to `ranking.csv`. The score combines fundamentals (35), momentum (29), valuation (24) and risk (12). These weights were chosen in advance, not fitted. [docs/ranking.md](docs/ranking.md) defines every factor and rule.
+
+`evaluate` trades the ranking every 21 days, after costs, and compares it with equal holdings of every ranked stock. It also runs a walk-forward version, which chooses its weights using only periods that have already ended. The last command repeats one of the three backtests in Python.
+
+**Can the evaluation be trusted?** `tools/check_evaluation.py` runs it on 200 synthetic markets of 200 stocks. An evaluation that reports luck as skill, or misses a real signal, would show up here:
+
+| Hidden signal | Ranking correlation: mean t-statistic | Markets where it is above 2 | Excess return: mean t-statistic | Markets where it is above 2 |
+| --- | ---: | ---: | ---: | ---: |
+| None, without trading costs | -0.05 | 1.5% | -0.05 | 1.0% |
+| None | -0.05 | 1.5% | -0.44 | 0.5% |
+| Default (0.0005 a day) | 2.52 | 67% | 1.16 | 26% |
+| Strong (0.002 a day) | 12.51 | 100% | 8.45 | 100% |
+
+With nothing to find, the ranking trails the benchmark by its trading costs. With the weak default signal, about four years of trading is usually too short to prove an excess return, even though the signal is there. These figures say nothing about real stocks.
+
+```bash
+python3 tools/check_evaluation.py build/release/signalforge --securities 200 --signal 0
+```
+
 ### Run a backtest
 
 ```bash
@@ -38,7 +65,7 @@ The first command generates a market and trades it: every five days it moves tow
 
 Trades happen at the next open, never at a price the decision could have seen. They pay a spread and a price impact that grows with order size, and are limited to 1% of the stock's average daily volume. By default a bankruptcy loses the whole holding.
 
-Scoring by net margin alone exists to test the engine. It is not meant as a strategy.
+Scoring by net margin alone exists to test the engine. It is not meant as a strategy. `--strategy ranking` uses the full ranking.
 
 ### Import real data
 
@@ -79,7 +106,7 @@ Backtests often look better than they should because they use information nobody
 
 SignalForge is built to prevent those errors, and to include tests that show it does.
 
-## Planned design
+## Design
 
 ```mermaid
 flowchart LR
@@ -94,17 +121,17 @@ flowchart LR
 
 **Point-in-time store.** Each record keeps the period it describes and the time it became known. All reads go through `as_of(cutoff)`, which returns nothing that became known later.
 
-**Factors and ranking.** Each stock is scored on fundamentals, momentum, valuation and risk, relative to its sector. The backtester and the daily report run the same ranking code.
+**Factors and ranking.** Each stock is scored on fundamentals, momentum, valuation and risk, relative to the other ranked stocks. Fundamentals and valuation are compared within the sector when it is large enough. The backtester and the daily report run the same ranking code.
 
 **Backtester.** Each simulated day runs in a fixed order, so a decision can't use the price it trades at:
 
 1. Apply splits, dividends, mergers and delistings.
 2. Fill the previous evening's orders at the open, with costs.
 3. Value the portfolio at the close.
-4. Score stocks using data known by the evening cutoff.
+4. Rank stocks using data known by the evening cutoff.
 5. Queue orders for the next open.
 
-**Filing reader.** A language model extracts figures from earnings releases, and its accuracy is measured against the company's later quarterly filing. Its output appears in the report but never changes the score.
+**Filing reader (planned).** A language model extracts figures from earnings releases, and its accuracy is measured against the company's later quarterly filing. Its output appears in the report but never changes the score.
 
 ## How it is checked
 
@@ -114,7 +141,7 @@ All of these run in CI except determinism, which arrives with parallel runs in m
 | --- | --- |
 | Reference match | A separate, simple Python version produces the same trades, with prices and daily values equal to a relative tolerance of 1e-9 |
 | Future scramble | Randomizing all data after day T leaves every decision up to T unchanged |
-| Planted signal | The engine finds a signal hidden in synthetic data, and finds none in pure noise |
+| Planted signal | The engine and the evaluation find a signal hidden in synthetic data, and find none in pure noise |
 | Accounting | Trades and corporate actions alone explain the cash and holdings of every day, and splits and dividends create no profit |
 | Determinism | Results are identical at every thread count |
 
@@ -127,7 +154,7 @@ Each milestone must pass its check before the next one starts.
 | ☑ | **1. Skeleton:** CMake, CI, data models, synthetic market generator | CI passes on a clean clone |
 | ☑ | **2. Backtester** on synthetic data, with the Python reference | Reference, scramble and accounting tests pass |
 | ☑ | **3. Real market data** | Sampled values match the original SEC filings |
-| ☐ | **4. Factors and ranking** | One command produces the full evaluation |
+| ☑ | **4. Factors and ranking** | One command produces the full evaluation |
 | ☐ | **5. Performance:** benchmarks and parallel parameter sweeps | Someone else can reproduce the synthetic results |
 | ☐ | **6. Filing reader** | Accuracy is reported on filings held out from prompt tuning |
 | ☐ | **7. Daily report** | To be defined |
