@@ -145,7 +145,7 @@ flowchart LR
 4. Rank stocks using data known by the evening cutoff.
 5. Queue orders for the next open.
 
-**Filing reader (planned).** A language model extracts figures from earnings releases, and its accuracy is measured against the company's later quarterly filing. Its output appears in the report but never changes the score.
+**Filing reader (in progress).** A language model will extract figures from earnings releases, and its accuracy will be measured against the company's later quarterly filing. The test set builder, the scoring and a rule-based reader to beat exist. No model has been measured yet. Its output will appear in the report but never change the score. [docs/filing-reader.md](docs/filing-reader.md) explains the measurements.
 
 ## How it is checked
 
