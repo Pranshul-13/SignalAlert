@@ -2,7 +2,7 @@
 
 A stock research engine in C++20. It ranks stocks and backtests the ranking using only what was known on each simulated day.
 
-> **Status: early development.** It can rank stocks on 18 factors, backtest the ranking and compare it with a benchmark, and a separate Python version checks every trade. Real prices and company financials can be imported, and were checked against SEC filings. There are no meaningful results on real stocks yet, because the importer does not support delisted companies. The filing reader and the daily report are planned.
+> **Status: early development.** It can rank stocks on 18 factors, backtest the ranking and compare it with a benchmark, and a separate Python version checks every trade. Real prices and company financials can be imported, and were checked against SEC filings. There are no meaningful results on real stocks yet, because the free data sample holds only companies that survived. The filing reader and the daily report are planned.
 
 ## Build and run
 
@@ -89,7 +89,9 @@ On the free sample of December 24, 2026, covering 600 statements, 2,722 of the 2
 
 Total debt was not checked. Sharadar also adds sales of property to free cash flow for some companies and not for others, so that figure is not fully comparable between companies.
 
-The importer stops with an error on delisted companies and mergers, which are not supported yet. The free sample holds only large companies that are still listed, so a backtest on it says nothing about how good a strategy is.
+**Delisted companies** are imported too. Holders of a company bought for cash get the recorded cash per share. Holders in other deals get the last closing price, which already reflects the deal. A bankruptcy, a removal by the exchange or a delisting without a reason loses the whole holding, unless `--delisting-loss` says otherwise. The importer stops with an error if the records contradict each other.
+
+This part has only been tested on made-up tables that follow [Sharadar's documentation](https://sharadar.com/docs/actions), because the free sample has no delisted companies. For the same reason, a backtest on the sample says nothing about how good a strategy is. Changes to a depositary receipt's ratio and mergers of blank-check companies are not supported yet.
 
 ### What the synthetic market contains
 

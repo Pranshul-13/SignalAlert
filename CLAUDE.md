@@ -48,7 +48,7 @@ CSV files -> reference/backtest.py repeats the run and compares
 ```
 
 - **`models.hpp`** defines plain rows. `MarketData` tables have a required sort order, given in the comments there and enforced by `validate()`.
-- **`load_sharadar`** converts vendor tables to `MarketData`. Sharadar restates history for later splits, so the importer converts prices, volumes, dividends and share counts back to what was true on the day. `sharadar.hpp` lists the approximations. CTest checks it by a round trip through a generated market.
+- **`load_sharadar`** converts vendor tables to `MarketData`. Sharadar restates history for later splits, so the importer converts prices, volumes, dividends and share counts back to what was true on the day. `sharadar.hpp` lists the approximations. CTest checks it by a round trip through a generated market with delistings and trading halts.
 - **`PointInTimeStore`** owns the data and has two audiences. Strategies may only use `as_of(cutoff)`, which returns a `MarketView`. `bar_on()` and `actions_on()` are for the simulator, because they expose the current day.
 - **`run_backtest`** runs each day in a fixed order: corporate actions, fills at the open, valuation at the close, then scoring and queuing orders for the next open. The order is what stops a decision from using the price it trades at.
 - **`Ranker`** scores all eligible securities together, because factors are compared between stocks. `Scorer` scores one at a time and is wrapped by `score_each`. `net_margin_score` exists only to test the engine.
@@ -77,8 +77,11 @@ CSV files -> reference/backtest.py repeats the run and compares
 
 ## Known limits
 
-- The importer stops on delisted companies and mergers. Until it supports them, results on real data have survivorship bias and must not be presented as evidence that a strategy works.
-- The Python reference raises `KeyError` if a held stock has no bar on a trading day. The engine accepts missing days.
+- The free Sharadar sample, which is all that `tools/fetch_sharadar.py` downloads, holds only companies that are still listed. Results on it have survivorship bias and must not be presented as evidence that a strategy works.
+- Importing delisted companies has only been tested on made-up tables that follow the vendor's documentation. Check it against real delistings before relying on it.
+- The importer stops on `adrratiosplit`, `spacmerger` and `spacunitseparation`.
+- A delisting without a reason, or by an exchange or regulator, counts as a bankruptcy. Deals that are not purely for cash pay the last close.
+- A stock can be held on days when it does not trade. It is then worth its last close, less any split or dividend since, in both the engine and the reference.
 - Session times are fixed in UTC and ignore daylight saving. The importer stamps every bar 21:00 UTC, and `validate()` rejects earlier times.
 - Sharadar gives no announcement dates for splits and dividends, so they count as known from the start of the day they take effect. Filings count as known from the day after they were filed.
 - Statements are quarterly. A trailing-year figure needs four consecutive quarters.

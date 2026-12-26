@@ -320,10 +320,22 @@ class Reference:
                         (today, order["security"], order["shares"], order["daily_shares"])
                     )
 
-    def last_close(self, security, before):
-        """Most recent close before a date. Every listed day has a bar in the synthetic market."""
-        earlier = [date for date in self.bars[security] if date < before]
-        return float(self.bars[security][max(earlier)]["close"])
+    def value_per_share(self, security, today, before=None):
+        """The latest close up to today, less any split or dividend since.
+
+        With `before`, the value just before that action, which takes effect in the morning.
+        """
+        traded = [d for d in self.bars[security] if d < today or (d == today and before is None)]
+        value = float(self.bars[security][max(traded)]["close"])
+        for action in self.actions.get(security, []):
+            if action is before:
+                break
+            if max(traded) < action["effective"] <= today:
+                if action["type"] == "split":
+                    value /= float(action["value"])
+                elif action["type"] == "cash_dividend":
+                    value = max(value - float(action["value"]), 0)
+        return value
 
     def apply_action(self, security, action, today):
         kind, value = action["type"], float(action["value"])
@@ -342,14 +354,14 @@ class Reference:
         if kind == "split":
             after = truncate(held * value)
             left_over = max(held * value - after, 0)
-            paid = left_over * self.last_close(security, today) / value
+            paid = left_over * self.value_per_share(security, today, action) / value
         elif kind == "cash_dividend":
             paid = held * value
         elif kind == "cash_merger":
             after, paid = 0, held * value
         elif kind == "bankruptcy":
             recovered = 1 - self.config["delisting_loss"]
-            after, paid = 0, held * self.last_close(security, today) * recovered
+            after, paid = 0, held * self.value_per_share(security, today, action) * recovered
         else:
             raise ValueError(f"unknown action {kind}")
         self.shares[security] = after
@@ -388,7 +400,7 @@ class Reference:
 
     def record_equity(self, today):
         holdings = sum(
-            count * float(self.bars[security][today]["close"])
+            count * self.value_per_share(security, today)
             for security, count in self.shares.items()
             if count
         )
