@@ -159,12 +159,111 @@ TEST(Sharadar, RejectsPricesThatTheSplitsDoNotExplain) {
 
 TEST(Sharadar, RejectsUnsupportedEventsInsteadOfSkippingThem) {
   SharadarTables input = tables();
+  input.actions += "2024-03-06,adrratiosplit,BBB,5,\n";
+  EXPECT_NE(message(input).find("adrratiosplit"), std::string::npos);
+}
+
+// BBB last trades on March 5, at 50, and AAA goes on trading.
+SharadarTables with_delisting(const std::string& actions) {
+  SharadarTables input = tables();
+  input.tickers.replace(input.tickers.find("Company\",N"), 10, "Company\",Y");
+  input.stocks.erase(input.stocks.find("BBB,2024-03-06"));
+  input.actions += actions;
+  return input;
+}
+
+CorporateAction ending(const std::string& actions, DelistingCounts* counts = nullptr) {
+  return convert_sharadar(with_delisting(actions), counts).actions.at(0);
+}
+
+TEST(SharadarDelisting, TakesEffectOnTheNextTradingDay) {
+  const MarketData data = convert_sharadar(with_delisting("2024-03-05,delisted,BBB,150,\n"));
+  EXPECT_EQ(data.securities[0].id.value, 55U);
+  EXPECT_EQ(data.securities[0].delisted, march(6));
+  EXPECT_FALSE(data.securities[1].delisted);
+  EXPECT_EQ(data.tickers[0].to, march(6));
+  EXPECT_EQ(data.actions[0].security.value, 55U);
+  EXPECT_EQ(data.actions[0].effective, march(6));
+  // Not known while it could still be sold.
+  EXPECT_GT(data.actions[0].known_at, march(5) + kMarketClose);
+  EXPECT_LE(data.actions[0].known_at, march(5) + kDecisionCutoff);
+}
+
+TEST(SharadarDelisting, CashPurchasePaysTheTerms) {
+  DelistingCounts counts;
+  const auto action = ending(
+      "2024-03-05,delisted,BBB,150,\n"
+      "2024-03-05,acquisitionby,BBB,150,AAA\n"
+      "2024-03-05,acquisitioncash,BBB,50.25,AAA\n",
+      &counts);
+  EXPECT_EQ(action.type, CorporateActionType::kCashMerger);
+  EXPECT_DOUBLE_EQ(action.value, 50.25);
+  EXPECT_EQ(counts.cash, 1);
+}
+
+TEST(SharadarDelisting, OtherDealsPayTheLastClose) {
+  for (const std::string terms : {
+           "2024-03-05,acquisitionstock,BBB,0.125,AAA\n",
+           "2024-03-05,acquisitioncash,BBB,48,AAA\n2024-03-05,acquisitionstock,BBB,0.01,AAA\n",
+           "2024-03-05,acquisitionelectcash,BBB,50,AAA\n"
+           "2024-03-05,acquisitionelectstock,BBB,0.12,AAA\n",
+           "2024-03-05,acquisitioncash,BBB,5,AAA\n",  // Must have paid something else as well.
+           "2024-03-05,mergerto,BBB,150,AAA\n",
+           "2024-03-05,voluntarydelisting,BBB,150,\n",
+       }) {
+    DelistingCounts counts;
+    const auto action = ending("2024-03-05,delisted,BBB,150,\n" + terms, &counts);
+    EXPECT_EQ(action.type, CorporateActionType::kCashMerger) << terms;
+    EXPECT_DOUBLE_EQ(action.value, 50) << terms;
+    EXPECT_EQ(counts.last_close, 1) << terms;
+  }
+}
+
+TEST(SharadarDelisting, FailuresPayNothingByThemselves) {
+  for (const std::string reason : {
+           "2024-03-05,bankruptcyliquidation,BBB,150,\n",
+           "2024-03-05,regulatorydelisting,BBB,150,\n",
+           "2024-03-05,bankruptcyliquidation,BBB,150,\n2024-03-05,acquisitionby,BBB,150,AAA\n",
+           "",  // No reason given.
+       }) {
+    DelistingCounts counts;
+    const auto action = ending("2024-03-05,delisted,BBB,150,\n" + reason, &counts);
+    EXPECT_EQ(action.type, CorporateActionType::kBankruptcy) << reason;
+    EXPECT_EQ(counts.failures, 1) << reason;
+  }
+}
+
+TEST(SharadarDelisting, AfterTheLastDayOfTheDataIsIgnored) {
+  SharadarTables input = with_delisting("2024-03-06,delisted,BBB,150,\n");
+  input.stocks += "BBB,2024-03-06,40,41,39,40,1000,40\n";
+  const MarketData data = convert_sharadar(input);
+  EXPECT_FALSE(data.securities[0].delisted);
+  EXPECT_EQ(data.actions[0].security.value, 101U);
+}
+
+TEST(SharadarDelisting, IgnoresARenamingAfterwards) {
+  const MarketData data = convert_sharadar(
+      with_delisting("2024-03-05,delisted,BBB,150,\n2024-03-06,tickerchangefrom,BBB,,OLD\n"));
+  ASSERT_EQ(data.tickers.size(), 2U);
+  EXPECT_EQ(data.tickers[0].ticker, "OLD");
+  EXPECT_EQ(data.tickers[0].to, march(6));
+}
+
+TEST(SharadarDelisting, RejectsContradictions) {
+  EXPECT_NE(message(with_delisting("")).find("does not record the delisting"), std::string::npos);
+
+  SharadarTables input = tables();
   input.actions += "2024-03-06,acquisitioncash,BBB,45,AAA\n";
-  EXPECT_NE(message(input).find("acquisitioncash"), std::string::npos);
+  EXPECT_NE(message(input).find("lists it as active"), std::string::npos);
+
+  // The last price is from March 5.
+  input = with_delisting("2024-03-13,delisted,BBB,150,\n");
+  input.stocks += "AAA,2024-03-13,101,103,100,102,5000,102\n";
+  EXPECT_NE(message(input).find("its last price is from 2024-03-05"), std::string::npos);
 
   input = tables();
-  input.tickers.replace(input.tickers.find("Company\",N"), 10, "Company\",Y");
-  EXPECT_NE(message(input).find("delisted"), std::string::npos);
+  input.tickers.replace(input.tickers.find("Company\",N"), 10, "Company\",?");
+  EXPECT_NE(message(input).find("whether it is delisted"), std::string::npos);
 }
 
 TEST(Sharadar, RejectsRestatedDimensions) {

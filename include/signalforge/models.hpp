@@ -43,6 +43,7 @@ struct PriceBar {
   Timestamp known_at;
 };
 
+// A cash merger is any end of trading that pays holders a known amount. A bankruptcy is any other.
 enum class CorporateActionType { kSplit, kCashDividend, kCashMerger, kBankruptcy };
 
 // Takes effect before the open on `effective`.
