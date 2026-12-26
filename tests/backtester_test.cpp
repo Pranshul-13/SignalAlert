@@ -4,7 +4,9 @@
 
 #include <cmath>
 #include <limits>
+#include <span>
 #include <stdexcept>
+#include <vector>
 
 #include "market_fixtures.hpp"
 
@@ -218,6 +220,36 @@ TEST(Backtester, AppliesEligibilityLimits) {
   EXPECT_EQ(orders([](auto& c) { c.volume_window = 2; }), 0U);
 }
 
+TEST(Backtester, WaitsForTheWarmUp) {
+  HandMarket market = flat_market();
+  BacktestConfig config = simple_config();
+  config.warmup_days = 2;
+  config.rebalance_days = 3;
+  const auto result = run(market, config);
+  ASSERT_EQ(result.orders.size(), 1U);
+  EXPECT_EQ(result.orders[0].decided, market.day(2));
+}
+
+TEST(Backtester, HoldsEverythingWhenAsked) {
+  HandMarket market = flat_market();
+  market.list(2, 10, 1000);
+  market.list(3, 10, 1000);
+  BacktestConfig config = simple_config();
+  config.hold_all = true;
+  const auto result = run(market, config);
+  ASSERT_EQ(result.fills.size(), 3U);
+  for (const Fill& fill : result.fills) EXPECT_EQ(fill.shares, 33);
+}
+
+TEST(Backtester, RejectsARankerThatLosesSecurities) {
+  HandMarket market = flat_market();
+  const Ranker broken = [](const MarketView&, std::span<const SecurityId>) {
+    return std::vector<std::optional<double>>{};
+  };
+  EXPECT_THROW(run_backtest(PointInTimeStore{market.data()}, broken, simple_config()),
+               std::logic_error);
+}
+
 TEST(Backtester, IgnoresUnusableScores) {
   HandMarket market = flat_market();
   const auto result = run(market, simple_config(), [](const MarketView&, SecurityId) {
@@ -237,6 +269,7 @@ TEST(Backtester, RejectsBadConfigs) {
   rejects([](auto& c) { c.initial_cash = std::nan(""); });
   rejects([](auto& c) { c.positions = 0; });
   rejects([](auto& c) { c.rebalance_days = 0; });
+  rejects([](auto& c) { c.warmup_days = -1; });
   rejects([](auto& c) { c.cash_buffer = 1; });
   rejects([](auto& c) { c.impact = 1; });
   rejects([](auto& c) { c.max_participation = 0; });
@@ -283,6 +316,12 @@ TEST(Summary, MeasuresReturnAndDrawdown) {
   EXPECT_NEAR(summary.total_return, 0.1, 1e-12);
   EXPECT_NEAR(summary.max_drawdown, 0.25, 1e-12);
   EXPECT_GT(summary.annual_volatility, 0);
+  EXPECT_NEAR(summary.annual_return, std::pow(1.1, 252.0 / 4) - 1, 1e-9);
+
+  result.fills.push_back({{}, {1}, 10, 21, 21});
+  // Skips the first day. Trades 210 against a mean equity of 320 / 3 over 3 days.
+  const auto later = summarize(result, 100, 1);
+  EXPECT_NEAR(later.turnover, 0.5 * 210 / (320.0 / 3) * 252 / 3, 1e-9);
 }
 
 }  // namespace
