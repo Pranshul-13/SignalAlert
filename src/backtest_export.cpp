@@ -140,6 +140,34 @@ void export_evaluation(const Evaluation& e, const std::filesystem::path& directo
                   summary(e.benchmark.summary), correlations));
 }
 
+void export_sweep(const Sweep& sweep, const std::filesystem::path& directory) {
+  std::string text =
+      "rebalance_days,positions,weights,annual_return,annual_volatility,sharpe,max_drawdown,"
+      "turnover,excess_return,tracking_error,information_ratio,t_statistic,win_rate\n";
+  for (const SweepRow& r : sweep.rows) {
+    std::format_to(std::back_inserter(text), "{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+                   r.rebalance_days, r.positions, r.weights.name, r.summary.annual_return,
+                   r.summary.annual_volatility, r.summary.sharpe, r.summary.max_drawdown,
+                   r.summary.turnover, r.comparison.excess_return, r.comparison.tracking_error,
+                   r.comparison.information_ratio, r.comparison.t_statistic, r.comparison.win_rate);
+  }
+  std::filesystem::create_directories(directory);
+  write_file(directory / "sweep.csv", text);
+  const RealityCheck& c = sweep.check;
+  write_file(directory / "reality_check.json",
+             std::format(R"({{
+  "strategies": {},
+  "best_row": {},
+  "t_statistic": {},
+  "single_p_value": {},
+  "p_value": {},
+  "luck_t_statistic": {}
+}}
+)",
+                         sweep.rows.size(), c.best, c.t_statistic, c.single_p_value, c.p_value,
+                         c.luck_t_statistic));
+}
+
 void export_ranking(std::span<const RankedSecurity> ranked, const GroupValues& weights,
                     const std::filesystem::path& directory) {
   std::string text = "security_id,score";

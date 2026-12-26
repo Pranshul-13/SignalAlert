@@ -8,22 +8,6 @@
 namespace signalforge {
 namespace {
 
-using Scores = std::vector<std::optional<double>>;
-
-// Aligns scores of the ranked securities with the securities that were asked for.
-template <typename Score>
-Scores align(std::span<const SecurityId> securities, const std::vector<RankedSecurity>& ranked,
-             Score score) {
-  Scores scores;
-  auto next = ranked.begin();
-  for (const SecurityId id : securities) {
-    const bool found = next != ranked.end() && next->security == id;
-    scores.push_back(found ? std::optional<double>{score(*next)} : std::nullopt);
-    if (found) ++next;
-  }
-  return scores;
-}
-
 Period::Correlations correlate(const MarketView& view, const Period& period,
                                const std::array<WeightChoice, kChoiceCount>& choices) {
   std::vector<double> returns;
@@ -91,12 +75,14 @@ Ranker make_ranker(const StrategyConfig& config, std::shared_ptr<PeriodLog> log)
       return score_each(net_margin_score);
     case StrategyKind::kRanking:
       return [weights = config.weights](const MarketView& view, std::span<const SecurityId> ids) {
-        return align(ids, score_factors(view, ids),
-                     [&](const RankedSecurity& r) { return composite_score(r.groups, weights); });
+        return align_scores(ids, score_factors(view, ids), [&](const RankedSecurity& r) {
+          return composite_score(r.groups, weights);
+        });
       };
     case StrategyKind::kEqual:
       return [](const MarketView& view, std::span<const SecurityId> ids) {
-        return align(ids, score_factors(view, ids), [](const RankedSecurity&) { return 0.0; });
+        return align_scores(ids, score_factors(view, ids),
+                            [](const RankedSecurity&) { return 0.0; });
       };
     case StrategyKind::kWalkForward:
       break;
@@ -113,7 +99,7 @@ Ranker make_ranker(const StrategyConfig& config, std::shared_ptr<PeriodLog> log)
     period.ranked = score_factors(view, ids);
     period.choice = best_choice(*log, min_periods);
     const GroupValues& weights = choices[period.choice].weights;
-    Scores scores = align(ids, period.ranked, [&](const RankedSecurity& r) {
+    auto scores = align_scores(ids, period.ranked, [&](const RankedSecurity& r) {
       return composite_score(r.groups, weights);
     });
     log->push_back(std::move(period));

@@ -31,22 +31,29 @@ double t_statistic(const Moments& m, std::size_t count) {
   return m.deviation > 0 ? m.mean / m.deviation * std::sqrt(static_cast<double>(count)) : 0;
 }
 
+double change(const BacktestResult& r, std::size_t from, std::size_t to) {
+  return r.days[from].equity > 0 ? r.days[to].equity / r.days[from].equity - 1.0 : 0.0;
+}
+
 }  // namespace
 
-Comparison compare(const BacktestResult& strategy, const BacktestResult& benchmark,
-                   const BacktestConfig& config) {
+std::vector<double> daily_excess(const BacktestResult& strategy, const BacktestResult& benchmark,
+                                 const BacktestConfig& config) {
   if (strategy.days.size() != benchmark.days.size()) {
     throw std::invalid_argument("the strategies cover different days");
   }
-  const auto change = [](const BacktestResult& r, std::size_t from, std::size_t to) {
-    return r.days[from].equity > 0 ? r.days[to].equity / r.days[from].equity - 1.0 : 0.0;
-  };
-  const auto first = static_cast<std::size_t>(config.warmup_days);
-  const auto step = static_cast<std::size_t>(config.rebalance_days);
   std::vector<double> excess;
-  for (std::size_t i = first + 1; i < strategy.days.size(); ++i) {
+  for (auto i = static_cast<std::size_t>(config.warmup_days) + 1; i < strategy.days.size(); ++i) {
     excess.push_back(change(strategy, i - 1, i) - change(benchmark, i - 1, i));
   }
+  return excess;
+}
+
+Comparison compare(const BacktestResult& strategy, const BacktestResult& benchmark,
+                   const BacktestConfig& config) {
+  const std::vector<double> excess = daily_excess(strategy, benchmark, config);
+  const auto first = static_cast<std::size_t>(config.warmup_days);
+  const auto step = static_cast<std::size_t>(config.rebalance_days);
   int periods = 0;
   int wins = 0;
   for (std::size_t i = first; i + step < strategy.days.size(); i += step) {
