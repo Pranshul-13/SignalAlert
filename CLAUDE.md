@@ -71,7 +71,6 @@ CSV files -> reference/backtest.py repeats the run and compares
 - **`evaluate`** runs the ranking, the walk-forward version and an equal-weight benchmark over the same days with the same costs.
 - **`run_sweep`** runs many backtests on `parallel_for`. `FactorTable` computes factor scores once per date and shares them, because they don't depend on weights, positions or costs. `reality_check` corrects the best result for the number of tries.
 - **`reference/backtest.py`** is an independent, deliberately slow version of the engine. CTest runs it on every strategy, on generated markets and an imported one.
-
 - **`filing_reader/`** is a Python package beside the engine. It measures how well a program reads earnings releases. `docs/filing-reader.md` explains the test set and every number.
 
 ## Rules that keep results honest
@@ -105,7 +104,7 @@ CSV files -> reference/backtest.py repeats the run and compares
 - A stock can be held on days when it does not trade. It is then worth its last close, less any split or dividend since, in both the engine and the reference.
 - Session times are fixed in UTC and ignore daylight saving. The importer stamps every bar 21:00 UTC, and `validate()` rejects earlier times.
 - Sharadar gives no announcement dates for splits and dividends, so they count as known from the start of the day they take effect. Filings count as known from the day after they were filed.
-- The filing reader has only been tested on made-up filings. Check real press releases by eye before trusting its counts.
+- The filing reader's rules have been scored on the `test` split: 70.5%. Don't change them because of that result, or it stops being a held-out one.
 - Statements are quarterly. A trailing-year figure needs four consecutive quarters.
 - Prices are as traded, so any return over several days must be adjusted with the splits and dividends in the `MarketView`.
 

@@ -1,5 +1,6 @@
 """Finds figures in the text of a release, and changes them."""
 
+import math
 import re
 
 SCALES = (1, 1_000, 1_000_000)  # Tables are in dollars, thousands or millions.
@@ -47,6 +48,20 @@ def exact_scales(text, value, per_share):
         if scale and not word:
             found.add((scale, decimals(token)))
     return found
+
+
+def nearest(text, value, units):
+    """The figure in the text that is closest to a value and within some units of its last digit."""
+    best = None
+    for match in TOKEN.finditer(text):
+        token, word = match.groups()
+        if word or digits(token) <= MIN_DIGITS:
+            continue
+        for scale in SCALES:
+            gap = abs(abs(value) / scale - plain(token))
+            if gap <= units * 10 ** -decimals(token) and (best is None or gap * scale < best[0]):
+                best = gap * scale, plain(token) * scale
+    return None if best is None else math.copysign(best[1], value)
 
 
 def is_stated(text, value, per_share=False):

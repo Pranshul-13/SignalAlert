@@ -3,7 +3,8 @@
 
 Usage: python3 -m filing_reader.baseline [--data DIR] --out ANSWERS
 
-For each figure, it takes the first number of the first table row with a matching name.
+For each figure, it takes a number from the first table row with the best matching name. The rules were
+written by looking at releases of the development companies only.
 """
 
 import argparse
@@ -13,16 +14,32 @@ from pathlib import Path
 
 from filing_reader import numbers
 
+OWNERS = r"(shareholders|stockholders|shareowners)"
+# Row names for each figure, the best first.
 ROWS = {
-    "revenue": r"(total )?(net )?(revenues?|sales)( and other income)?|total (net )?(revenues?|sales).*",
-    "net_income": r"net (income|earnings|loss|\(loss\)|income \(loss\)|earnings \(loss\)).*",
-    "diluted_eps": r"(.*earnings.*per.*share.*)?dilut(ed|ion).*",
-    "operating_cash_flow": r"(net )?cash.*operating activities.*",
-    "cash": r"cash and (cash )?equivalents.*",
-    "total_assets": r"total assets",
-    "shareholders_equity": r"total .*(shareholders|stockholders|shareowners)['’]? ?(equity|investment).*",
+    "revenue": [
+        r"total (net )?(revenues?|sales)( and other income)?",
+        r"(net )?(revenues?|sales)( and other income)?",
+        r"total (net )?(revenues?|sales).*",
+    ],
+    "net_income": [
+        r"net .*(income|earnings|loss).* attributable to (?!.*(noncontrolling|per ))(?!common).*",
+        r"net (income|earnings|loss|\(loss\)|income \(loss\)|earnings \(loss\)|\(loss\) income)",
+        r"net (income|earnings|loss|\(loss\)) (?!per ).*",
+    ],
+    "diluted_eps": [
+        r".*(earnings|income|loss).* per .*share.*dilut.*",
+        r"(.*earnings.*per.*share.*)?(assuming )?dilut(ed|ion).*",
+    ],
+    "operating_cash_flow": [r"(net )?cash.*operating activities.*"],
+    "cash": [r"cash and (cash )?equivalents.*"],
+    "total_assets": [r"total assets"],
+    "shareholders_equity": [
+        rf"total (?!liabilities).*{OWNERS}['’]? ?(equity|deficit|investment).*",
+        rf"{OWNERS}['’]? ?(equity|deficit|investment)",
+    ],
 }
-UNIT = re.compile(r"\bin (thousands|millions|billions)\b", re.I)
+UNIT = re.compile(r"\b(?:in (thousands|millions|billions)|(thousands|millions|billions) of)\b", re.I)
 UNITS = {"thousands": 1e3, "millions": 1e6, "billions": 1e9}
 
 
@@ -35,20 +52,29 @@ def read_number(cell):
 
 
 def read(text):
-    answers = {}
+    best = {}  # Field to the rank of its row name and the answer.
     unit = 1.0
     for line in text.splitlines():
         if match := UNIT.search(line):
-            unit = UNITS[match.group(1).lower()]
+            unit = UNITS[(match.group(1) or match.group(2)).lower()]
         name, *cells = (cell.strip() for cell in line.split("|"))
         values = [v for v in map(read_number, cells) if v is not None]
         if not values:
             continue
-        for field, pattern in ROWS.items():
-            if field not in answers and re.fullmatch(pattern, name, re.I):
-                scale = 1 if field == "diluted_eps" else unit
-                answers[field] = {"value": values[0] * scale, "quote": line}
-    return answers
+        for field, patterns in ROWS.items():
+            # Rows with numbers of shares have similar names, but no cents.
+            if field == "diluted_eps" and not re.search(r"\.\d\d(?!\d)", cells[0]):
+                continue
+            for rank, pattern in enumerate(patterns):
+                if field in best and best[field][0] <= rank:
+                    break
+                if re.fullmatch(pattern, name, re.I):
+                    # Four columns are usually the quarter and the year to date, with last year's.
+                    column = 2 if field == "operating_cash_flow" and len(values) == 4 else 0
+                    scale = 1 if field == "diluted_eps" else unit
+                    best[field] = rank, {"value": values[column] * scale, "quote": line}
+                    break
+    return {field: answer for field, (_, answer) in best.items()}
 
 
 def main():
