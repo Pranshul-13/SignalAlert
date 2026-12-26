@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -54,5 +55,21 @@ using PeriodLog = std::vector<Period>;
 //
 // Throws std::invalid_argument if the config is out of range.
 Ranker make_ranker(const StrategyConfig& config, std::shared_ptr<PeriodLog> log = nullptr);
+
+// One score for each requested security, or nothing if it isn't in `ranked`. Both must be in the
+// same order.
+template <typename Score>
+std::vector<std::optional<double>> align_scores(std::span<const SecurityId> securities,
+                                                const std::vector<RankedSecurity>& ranked,
+                                                Score score) {
+  std::vector<std::optional<double>> scores;
+  auto next = ranked.begin();
+  for (const SecurityId id : securities) {
+    const bool found = next != ranked.end() && next->security == id;
+    scores.push_back(found ? std::optional<double>{score(*next)} : std::nullopt);
+    if (found) ++next;
+  }
+  return scores;
+}
 
 }  // namespace signalforge

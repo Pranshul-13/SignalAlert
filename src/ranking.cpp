@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <numeric>
 #include <utility>
@@ -69,6 +70,8 @@ struct History {
 
 History daily_returns(std::span<const PriceBar> bars, std::span<const CorporateAction> actions) {
   History history;
+  history.dates.reserve(bars.size());
+  history.returns.reserve(bars.size());
   for (std::size_t i = 1; i < bars.size(); ++i) {
     Holding holding;
     for (const CorporateAction& a : actions) {
@@ -177,20 +180,36 @@ void set_statement_factors(Candidate& candidate,
 }
 
 void set_betas(std::vector<Candidate>& candidates) {
-  std::map<Date, std::pair<double, int>> sums;
+  std::vector<Date> dates;
   for (const Candidate& c : candidates) {
+    // Nearly all securities share the same dates, so there is little to add after the first.
+    if (std::ranges::includes(dates, c.history.dates)) continue;
+    std::vector<Date> merged;
+    std::ranges::set_union(dates, c.history.dates, std::back_inserter(merged));
+    dates = std::move(merged);
+  }
+  // Both lists of dates are sorted, so the position of each date is found by moving forward.
+  const auto for_each_date = [&](const Candidate& c, auto use) {
+    std::size_t position = 0;
     for (std::size_t i = 0; i < c.history.dates.size(); ++i) {
-      auto& [sum, count] = sums[c.history.dates[i]];
-      sum += c.history.returns[i];
-      ++count;
+      while (dates[position] != c.history.dates[i]) ++position;
+      use(i, position);
     }
+  };
+  std::vector<double> sums(dates.size(), 0.0);
+  std::vector<int> counts(dates.size(), 0);
+  for (const Candidate& c : candidates) {
+    for_each_date(c, [&](std::size_t i, std::size_t position) {
+      sums[position] += c.history.returns[i];
+      ++counts[position];
+    });
   }
   for (Candidate& c : candidates) {
     std::vector<double> market;
-    for (const Date date : c.history.dates) {
-      const auto& [sum, count] = sums.at(date);
-      market.push_back(sum / count);
-    }
+    market.reserve(c.history.dates.size());
+    for_each_date(c, [&](std::size_t, std::size_t position) {
+      market.push_back(sums[position] / counts[position]);
+    });
     const auto n = static_cast<double>(market.size());
     const double market_mean = std::accumulate(market.begin(), market.end(), 0.0) / n;
     const double own_mean =
