@@ -6,11 +6,13 @@ import html.parser
 import json
 import re
 import time
+import urllib.error
 import urllib.request
 
 DATA = "https://data.sec.gov"
 ARCHIVE = "https://www.sec.gov/Archives/edgar/data"
-SECONDS_BETWEEN_REQUESTS = 0.2  # The SEC allows ten requests a second.
+SECONDS_BETWEEN_REQUESTS = 0.5  # Far below the SEC's limit of ten a second, which others share.
+PAUSES = (660, 1320)  # Seconds to wait when told to slow down. The SEC's own pause is ten minutes.
 RESULTS_ITEM = "2.02"  # "Results of Operations and Financial Condition"
 MAX_DAYS_TO_RELEASE = 75
 MAX_DAYS_TO_REPORT = 100
@@ -30,16 +32,26 @@ class Client:
     def get(self, url):
         path = self.cache / re.sub(r"[^\w.-]", "_", url.split("://")[1])
         if not path.exists():
-            time.sleep(max(0.0, self.next_request - time.monotonic()))
-            self.next_request = time.monotonic() + SECONDS_BETWEEN_REQUESTS
-            request = urllib.request.Request(url, headers=self.headers)
-            with urllib.request.urlopen(request, timeout=120) as response:
-                data = response.read()
+            data = self.download(url)
             path.parent.mkdir(parents=True, exist_ok=True)
             partial = path.with_name(path.name + ".part")
             partial.write_bytes(data)
             partial.replace(path)  # An interrupted download must not look complete.
         return path.read_bytes()
+
+    def download(self, url):
+        request = urllib.request.Request(url, headers=self.headers)
+        for pause in (*PAUSES, None):
+            time.sleep(max(0.0, self.next_request - time.monotonic()))
+            self.next_request = time.monotonic() + SECONDS_BETWEEN_REQUESTS
+            try:
+                with urllib.request.urlopen(request, timeout=120) as response:
+                    return response.read()
+            except urllib.error.HTTPError as error:
+                if error.code != 429 or pause is None:
+                    raise
+                print(f"The SEC asked to slow down. Waiting {pause // 60} minutes.", flush=True)
+                time.sleep(pause)
 
     def get_json(self, url):
         return json.loads(self.get(url))
@@ -94,23 +106,28 @@ def pair_releases(filings):
 
 def read_release(client, cik, accession):
     """The text of the press release attached to an 8-K, or None if there isn't one."""
-    folder = accession.replace("-", "")
-    submission = client.get(f"{ARCHIVE}/{cik}/{folder}/{accession}.txt").decode("utf-8", "replace")
+    folder = f"{ARCHIVE}/{cik}/{accession.replace('-', '')}"
+    index = client.get(f"{folder}/{accession}-index.htm").decode("utf-8", "replace")
     documents = {}
-    for document in re.findall(r"<DOCUMENT>(.*?)</DOCUMENT>", submission, re.S):
-        kind = re.search(r"<TYPE>([^\s<]+)", document)
-        body = re.search(r"<TEXT>(.*)</TEXT>", document, re.S)
-        if kind and body:
-            documents.setdefault(kind.group(1).upper(), body.group(1))
+    for row in re.findall(r"<tr\b.*?</tr>", index, re.S | re.I):
+        link = re.search(r'href="[^"]*/([^"/]+)"', row)
+        cells = [re.sub(r"<[^>]*>", "", c).strip() for c in re.findall(r"<td.*?</td>", row, re.S)]
+        for cell in cells:
+            if link and re.fullmatch(r"EX-99(\.0?1)?", cell, re.I):
+                documents.setdefault(cell.upper(), link.group(1))
     for kind in ("EX-99.1", "EX-99.01", "EX-99"):
         if kind in documents:
-            text = to_text(documents[kind])
-            return text or None
+            document = client.get(f"{folder}/{documents[kind]}")
+            return to_text(document.decode("utf-8", "replace")) or None
     return None
 
 
 class TextExtractor(html.parser.HTMLParser):
-    """Turns HTML into lines of text. A table row becomes one line with | between its cells."""
+    """Turns HTML into lines of text. A table row becomes one line with | between its cells.
+
+    Some releases put the whole page in a table for its layout. A table inside a cell therefore
+    starts new lines, and so do the paragraphs of a row's only cell.
+    """
 
     BLOCKS = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "tr", "hr"}
     HIDDEN = {"script", "style", "title"}
@@ -124,6 +141,8 @@ class TextExtractor(html.parser.HTMLParser):
     def handle_starttag(self, tag, attributes):
         if tag in self.HIDDEN:
             self.hidden += 1
+        elif tag == "table" and self.rows:
+            self.end_row(self.rows[-1])
         elif tag == "tr":
             self.lines.append("")
             self.rows.append([])
@@ -132,19 +151,24 @@ class TextExtractor(html.parser.HTMLParser):
         elif tag in self.BLOCKS and not self.rows:
             self.lines.append("")
         elif tag in self.BLOCKS:
-            self.handle_data(" ")
+            self.handle_data("\n")
 
     def handle_endtag(self, tag):
         if tag in self.HIDDEN:
             self.hidden = max(0, self.hidden - 1)
         elif tag == "tr" and self.rows:
-            line = join_cells(self.rows.pop())
-            if self.rows:
-                self.handle_data(f" {line} ")
-            else:
-                self.lines += [line, ""]
+            self.end_row(self.rows.pop())
         elif tag in self.BLOCKS and not self.rows:
             self.lines.append("")
+        elif tag in self.BLOCKS:
+            self.handle_data("\n")
+
+    def end_row(self, cells):
+        """Writes out the cells read so far, and empties them."""
+        filled = [cell for cell in cells if cell.strip()]
+        self.lines += filled[0].split("\n") if len(filled) == 1 else [join_cells(cells)]
+        self.lines.append("")
+        cells[:] = [""] if cells else []
 
     def handle_data(self, data):
         if self.hidden:
@@ -170,6 +194,10 @@ def join_cells(cells):
 
 
 def to_text(document):
+    # Exhibits come with a header around the document itself.
+    if body := re.search(r"<TEXT>(.*?)(</TEXT>|$)", document, re.S):
+        document = body.group(1)
+    document = re.sub(r"\.{4,}", " ", document)  # Dots that lead the eye across a page.
     if not re.search(r"<(html|div|p|table|font)\b", document, re.I):
         lines = html.unescape(document).splitlines()
         return "\n".join(line.rstrip() for line in lines if line.strip())

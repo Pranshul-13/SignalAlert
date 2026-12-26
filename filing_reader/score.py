@@ -17,13 +17,14 @@ from pathlib import Path
 from filing_reader import numbers
 from filing_reader.truth import FIELDS, PER_SHARE
 
-TOLERANCE = 0.001  # Relative, for figures that a release rounds. A round billion is too coarse.
 
+def matches(value, expected, unit):
+    """Whether both are the same when rounded as in the release.
 
-def matches(value, expected, field):
-    if field in PER_SHARE:
-        return abs(value - expected) < 0.005
-    return abs(value - expected) <= TOLERANCE * abs(expected)
+    A tolerance in percent would be wrong: net income with and without minority owners often differs
+    by less than 0.1%.
+    """
+    return abs(value - expected) <= 0.501 * unit
 
 
 def is_number(value):
@@ -41,7 +42,7 @@ def is_supported(answer, field, text):
     )
 
 
-def judge(answer, truth, field, variant):
+def judge(answer, truth, variant):
     """What happened with one figure: the outcome's name."""
     answered = answer is not None and is_number(answer.get("value"))
     if not truth["stated"]:
@@ -49,9 +50,9 @@ def judge(answer, truth, field, variant):
     if not answered:
         return "missing"
     expected = truth["altered"] if variant == "altered" else truth["accepted"]
-    if any(matches(answer["value"], e, field) for e in expected):
+    if any(matches(answer["value"], e, truth["unit"]) for e in expected):
         return "correct"
-    if variant == "altered" and any(matches(answer["value"], v, field) for v in truth["accepted"]):
+    if variant == "altered" and any(matches(answer["value"], v, truth["unit"]) for v in truth["accepted"]):
         return "remembered"
     return "wrong"
 
@@ -66,7 +67,7 @@ def score(cases, answers, read_text):
             for field, truth in case["fields"].items():
                 answer = given.get(field)
                 counter = counts[variant, field]
-                outcome = judge(answer, truth, field, variant)
+                outcome = judge(answer, truth, variant)
                 counter[outcome] += 1
                 if outcome not in ("missing", "declined"):
                     counter["answered"] += 1
