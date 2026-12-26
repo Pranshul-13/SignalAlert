@@ -24,6 +24,26 @@ constexpr std::array<std::string_view, 14> kInformational{
     "mergerfrom",    "namechangeto", "namechangefrom", "relation",      "sicchangefrom",
     "sicchangeto",   "spinoff",      "spunofffrom",    "tickerchangeto"};
 
+// Each delisted security has kDelisted, usually with others that give the reason and the terms.
+constexpr std::string_view kDelisted = "delisted";
+constexpr std::array<std::string_view, 2> kFailures{"bankruptcyliquidation", "regulatorydelisting"};
+constexpr std::string_view kCashTerms = "acquisitioncash";
+constexpr std::array<std::string_view, 3> kOtherTerms{"acquisitionelectcash",
+                                                      "acquisitionelectstock", "acquisitionstock"};
+constexpr std::array<std::string_view, 3> kOtherReasons{"acquisitionby", "mergerto",
+                                                        "voluntarydelisting"};
+constexpr double kMaxCashDifference = 0.2;
+constexpr std::chrono::days kMaxDateDifference{7};
+
+bool contains(const auto& kinds, std::string_view kind) {
+  return std::ranges::find(kinds, kind) != kinds.end();
+}
+
+bool ends_trading(std::string_view kind) {
+  return kind == kDelisted || kind == kCashTerms || contains(kFailures, kind) ||
+         contains(kOtherTerms, kind) || contains(kOtherReasons, kind);
+}
+
 Date read_date(const CsvTable& table, std::size_t row, std::size_t column) {
   const auto date = parse_date(table.at(row, column));
   if (!date) throw std::runtime_error(table.where(row) + " has an invalid date");
@@ -40,6 +60,17 @@ double read_number(const CsvTable& table, std::size_t row, std::size_t column) {
   return value;
 }
 
+// The last day on which a delisted security traded, and what is known about why.
+struct Ending {
+  Date last_day;
+  double last_close = 0;
+  bool recorded = false;
+  bool failure = false;
+  bool other_terms = false;
+  bool other_reason = false;
+  double cash = 0;
+};
+
 struct Split {
   Date effective;
   double ratio = 1;
@@ -53,15 +84,17 @@ class Converter {
         actions_{"actions.csv", tables.actions},
         fundamentals_{"fundamentals.csv", tables.fundamentals} {}
 
-  MarketData run() {
+  MarketData run(DelistingCounts* delistings) {
     read_securities();
     read_calendar();
+    read_endings();
     read_actions();
     read_bars();
     read_statements();
     if (const auto problems = validate(data_); !problems.empty()) {
       throw std::runtime_error("inconsistent Sharadar data: " + problems.front());
     }
+    if (delistings) *delistings = delistings_;
     return std::move(data_);
   }
 
@@ -81,9 +114,9 @@ class Converter {
       const std::string& kind = tickers_.at(row, table);
       const auto wanted = ids_.find(tickers_.at(row, ticker));
       if ((kind != "stocks" && kind != "SEP") || wanted == ids_.end()) continue;
-      if (tickers_.at(row, delisted) != "N") {
-        throw std::runtime_error(tickers_.where(row) +
-                                 " is a delisted security, which is not supported yet");
+      const std::string& flag = tickers_.at(row, delisted);
+      if (flag != "N" && flag != "Y") {
+        throw std::runtime_error(tickers_.where(row) + " does not say whether it is delisted");
       }
       const std::string& text = tickers_.at(row, id);
       const auto [end, error] =
@@ -93,6 +126,7 @@ class Converter {
       }
       data_.securities.push_back(
           {wanted->second, tickers_.at(row, sector), read_date(tickers_, row, listed), {}});
+      if (flag == "Y") endings_[wanted->second] = {};
     }
     for (const auto& [name, security] : ids_) {
       if (security.value == 0) throw std::runtime_error("tickers.csv has no stock " + name);
@@ -110,6 +144,73 @@ class Converter {
     const auto repeated = std::ranges::unique(data_.calendar);
     data_.calendar.erase(repeated.begin(), repeated.end());
     if (data_.calendar.empty()) throw std::runtime_error("stocks.csv has no rows");
+  }
+
+  void read_endings() {
+    const auto ticker = stocks_.column("ticker");
+    const auto date = stocks_.column("date");
+    const auto close = stocks_.column("closeunadj");
+    for (std::size_t row = 0; row < stocks_.rows(); ++row) {
+      const auto found = endings_.find(ids_.at(stocks_.at(row, ticker)));
+      if (found == endings_.end()) continue;
+      const Date day = read_date(stocks_, row, date);
+      if (found->second.last_close > 0 && day <= found->second.last_day) continue;
+      found->second.last_day = day;
+      found->second.last_close = read_number(stocks_, row, close);
+    }
+    for (Security& s : data_.securities) {
+      const auto found = endings_.find(s.id);
+      if (found == endings_.end()) continue;
+      // If it traded to the end, it was delisted after the period that the data covers.
+      const auto next = std::ranges::upper_bound(data_.calendar, found->second.last_day);
+      if (next != data_.calendar.end()) s.delisted = *next;
+    }
+  }
+
+  void read_ending(std::size_t row, SecurityId id, Date day, std::string_view kind,
+                   std::size_t value) {
+    const auto found = endings_.find(id);
+    if (found == endings_.end()) {
+      throw std::runtime_error(std::format(
+          "{} has the action {}, but tickers.csv lists it as active", actions_.where(row), kind));
+    }
+    Ending& ending = found->second;
+    if (std::chrono::abs(day - ending.last_day) > kMaxDateDifference) {
+      throw std::runtime_error(std::format("{} has the action {}, but its last price is from {}",
+                                           actions_.where(row), kind,
+                                           format_date(ending.last_day)));
+    }
+    ending.recorded = true;
+    ending.failure = ending.failure || contains(kFailures, kind);
+    ending.other_terms = ending.other_terms || contains(kOtherTerms, kind);
+    ending.other_reason = ending.other_reason || contains(kOtherReasons, kind);
+    if (kind == kCashTerms) ending.cash += read_number(actions_, row, value);
+  }
+
+  void add_delistings() {
+    for (const Security& s : data_.securities) {
+      if (!s.delisted) continue;
+      const Ending& ending = endings_.at(s.id);
+      if (!ending.recorded) {
+        throw std::runtime_error(
+            std::format("actions.csv does not record the delisting of security {}", s.id.value));
+      }
+      CorporateAction action{s.id, CorporateActionType::kCashMerger, *s.delisted, ending.last_close,
+                             ending.last_day + kEveningRelease};
+      const bool explained = ending.cash > 0 || ending.other_terms || ending.other_reason;
+      if (ending.failure || !explained) {
+        action.type = CorporateActionType::kBankruptcy;
+        action.value = 0;
+        ++delistings_.failures;
+      } else if (!ending.other_terms && std::abs(ending.cash - ending.last_close) <=
+                                            kMaxCashDifference * ending.last_close) {
+        action.value = ending.cash;
+        ++delistings_.cash;
+      } else {
+        ++delistings_.last_close;
+      }
+      data_.actions.push_back(action);
+    }
   }
 
   void read_actions() {
@@ -145,7 +246,9 @@ class Converter {
         payments[{id, day}].spinoff_value = true;
       } else if (kind == "tickerchangefrom") {
         old_tickers[id][day] = actions_.at(row, other);
-      } else if (std::ranges::find(kInformational, kind) == kInformational.end()) {
+      } else if (ends_trading(kind)) {
+        read_ending(row, id, day, kind, value);
+      } else if (!contains(kInformational, kind)) {
         throw std::runtime_error(std::format("{} has the action {}, which is not supported yet",
                                              actions_.where(row), kind));
       }
@@ -162,6 +265,7 @@ class Converter {
       data_.actions.push_back(
           {id, CorporateActionType::kCashDividend, day, payment.cash * later_splits(id, day), day});
     }
+    add_delistings();
     std::ranges::sort(data_.actions, [](const CorporateAction& a, const CorporateAction& b) {
       return std::tie(a.security, a.effective, a.type) < std::tie(b.security, b.effective, b.type);
     });
@@ -170,11 +274,16 @@ class Converter {
     for (const auto& [name, id] : ids_) current[id] = name;
     for (const Security& s : data_.securities) {
       Date from = s.listed;
+      std::string last = current[s.id];
       for (const auto& [to, name] : old_tickers[s.id]) {
+        if (s.delisted && to >= *s.delisted) {  // Renamed after it stopped trading here.
+          last = name;
+          break;
+        }
         data_.tickers.push_back({s.id, name, from, to});
         from = to;
       }
-      data_.tickers.push_back({s.id, current[s.id], from, {}});
+      data_.tickers.push_back({s.id, last, from, s.delisted});
     }
   }
 
@@ -274,17 +383,22 @@ class Converter {
   CsvTable fundamentals_;
   std::map<std::string, SecurityId, std::less<>> ids_;  // By current ticker.
   std::map<SecurityId, std::vector<Split>> splits_;
+  std::map<SecurityId, Ending> endings_;  // Of securities marked as delisted.
+  DelistingCounts delistings_;
   MarketData data_;
 };
 
 }  // namespace
 
-MarketData convert_sharadar(const SharadarTables& tables) { return Converter{tables}.run(); }
+MarketData convert_sharadar(const SharadarTables& tables, DelistingCounts* delistings) {
+  return Converter{tables}.run(delistings);
+}
 
-MarketData load_sharadar(const std::filesystem::path& directory) {
+MarketData load_sharadar(const std::filesystem::path& directory, DelistingCounts* delistings) {
   return convert_sharadar(
       {read_file(directory / "tickers.csv"), read_file(directory / "stocks.csv"),
-       read_file(directory / "actions.csv"), read_file(directory / "fundamentals.csv")});
+       read_file(directory / "actions.csv"), read_file(directory / "fundamentals.csv")},
+      delistings);
 }
 
 }  // namespace signalforge

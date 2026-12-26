@@ -217,8 +217,9 @@ Options read_options(int argc, char** argv, Command command) {
 signalforge::MarketData write_market(const Options& options,
                                      const std::filesystem::path& directory) {
   const bool generated = options.source.empty();
+  signalforge::DelistingCounts delistings;
   auto data = generated ? signalforge::generate_synthetic_market(options.market)
-                        : signalforge::load_sharadar(options.source);
+                        : signalforge::load_sharadar(options.source, &delistings);
   if (const auto problems = signalforge::validate(data); !problems.empty()) {
     throw std::logic_error("market data is inconsistent: " + problems.front());
   }
@@ -226,6 +227,11 @@ signalforge::MarketData write_market(const Options& options,
                                      : signalforge::export_csv(data, "Sharadar", directory);
   std::cout << std::format("Wrote {} securities and {} bars to {}\nContent hash: {}\n",
                            data.securities.size(), data.bars.size(), directory.string(), hash);
+  if (!generated) {
+    std::cout << std::format(
+        "Delisted: {} paid in cash, {} paid at the last close, {} counted as failures\n",
+        delistings.cash, delistings.last_close, delistings.failures);
+  }
   return data;
 }
 
