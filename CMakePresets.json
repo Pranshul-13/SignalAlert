@@ -16,16 +16,37 @@
       "name": "sanitize",
       "inherits": "debug",
       "cacheVariables": {"CMAKE_BUILD_TYPE": "RelWithDebInfo", "SIGNALFORGE_SANITIZE": "ON"}
+    },
+    {
+      "name": "thread",
+      "inherits": "debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "SIGNALFORGE_SANITIZE_THREADS": "ON"
+      }
+    },
+    {
+      "name": "benchmark",
+      "inherits": "release",
+      "cacheVariables": {"SIGNALFORGE_BUILD_BENCHMARKS": "ON", "SIGNALFORGE_BUILD_TESTS": "OFF"}
     }
   ],
   "buildPresets": [
     {"name": "debug", "configurePreset": "debug"},
     {"name": "release", "configurePreset": "release"},
-    {"name": "sanitize", "configurePreset": "sanitize"}
+    {"name": "sanitize", "configurePreset": "sanitize"},
+    {"name": "thread", "configurePreset": "thread"},
+    {"name": "benchmark", "configurePreset": "benchmark"}
   ],
   "testPresets": [
     {"name": "debug", "configurePreset": "debug", "output": {"outputOnFailure": true}},
     {"name": "release", "configurePreset": "release", "output": {"outputOnFailure": true}},
-    {"name": "sanitize", "configurePreset": "sanitize", "output": {"outputOnFailure": true}}
+    {"name": "sanitize", "configurePreset": "sanitize", "output": {"outputOnFailure": true}},
+    {
+      "name": "thread",
+      "configurePreset": "thread",
+      "output": {"outputOnFailure": true},
+      "filter": {"include": {"name": "^(ParallelFor|FactorTable|Sweep|RealityCheck|sweep)\\."}}
+    }
   ]
 }

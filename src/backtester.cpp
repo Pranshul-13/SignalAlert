@@ -106,8 +106,7 @@ class Simulation {
       for (const CorporateAction& action : store_.actions_on(today)) apply(action);
       fill_orders(today);
       const double equity = value_at_close(today);
-      const int since_warmup = day++ - config_.warmup_days;
-      if (since_warmup >= 0 && since_warmup % config_.rebalance_days == 0) decide(today, equity);
+      if (decides_on(day++, config_)) decide(today, equity);
     }
     return std::move(result_);
   }
@@ -294,6 +293,10 @@ std::optional<double> net_margin_score(const MarketView& view, SecurityId id) {
       });
   if (!(latest->revenue > 0)) return std::nullopt;
   return latest->net_income / latest->revenue;
+}
+
+bool decides_on(int day, const BacktestConfig& config) {
+  return day >= config.warmup_days && (day - config.warmup_days) % config.rebalance_days == 0;
 }
 
 Ranker score_each(Scorer scorer) {
