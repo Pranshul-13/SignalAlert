@@ -145,7 +145,7 @@ flowchart LR
 4. Rank stocks using data known by the evening cutoff.
 5. Queue orders for the next open.
 
-**Filing reader (in progress).** A language model will extract figures from earnings releases, and its accuracy will be measured against the company's later quarterly filing. The test set has 270 real releases of 30 companies. A reader with fixed rules and no model reads 70.5% of the figures correctly on 20 held-out companies, which is the result to beat. A first language model, Amazon Nova 2 Lite, read 93.1% correctly on the 10 development companies, where the rules reach 77.6%. It has not been scored on the held-out companies yet. Its output will appear in the report but never change the score. [docs/filing-reader.md](docs/filing-reader.md) explains the measurements.
+**Filing reader.** A language model extracts seven figures from earnings releases, and its accuracy is measured against the company's later quarterly filing. The test set has 270 real releases of 30 companies. On the 20 companies held out from all tuning, Amazon Nova 2 Lite reads 94.4% of 996 figures correctly. A reader with fixed rules and no model reaches 70.5%. On copies with changed figures it does equally well, so it reads instead of remembering. Its output will appear in the report but never change the score. [docs/filing-reader.md](docs/filing-reader.md) explains the measurements.
 
 ## How it is checked
 
@@ -170,7 +170,7 @@ Each milestone must pass its check before the next one starts.
 | ☑ | **3. Real market data** | Sampled values match the original SEC filings |
 | ☑ | **4. Factors and ranking** | One command produces the full evaluation |
 | ☑ | **5. Performance:** benchmarks and parallel parameter sweeps | Someone else can reproduce the synthetic results |
-| ☐ | **6. Filing reader** | Accuracy is reported on filings held out from prompt tuning |
+| ☑ | **6. Filing reader** | Accuracy is reported on filings held out from prompt tuning |
 | ☐ | **7. Daily report** | To be defined |
 
 ## Tools

@@ -106,7 +106,7 @@ CSV files -> reference/backtest.py repeats the run and compares
 - A stock can be held on days when it does not trade. It is then worth its last close, less any split or dividend since, in both the engine and the reference.
 - Session times are fixed in UTC and ignore daylight saving. The importer stamps every bar 21:00 UTC, and `validate()` rejects earlier times.
 - Sharadar gives no announcement dates for splits and dividends, so they count as known from the start of the day they take effect. Filings count as known from the day after they were filed.
-- The filing reader's rules have been scored on the `test` split: 70.5%. Don't change them because of that result, or it stops being a held-out one.
+- The filing reader has been scored on the `test` split: 70.5% for the fixed rules and 94.4% for Amazon Nova 2 Lite. Don't change the rules or the prompt because of these results, or they stop being held-out ones.
 - Statements are quarterly. A trailing-year figure needs four consecutive quarters.
 - Prices are as traded, so any return over several days must be adjusted with the splits and dividends in the `MarketView`.
 
