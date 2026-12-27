@@ -17,7 +17,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from filing_reader import read  # noqa: E402
-from news_reader import agree, alpaca, label, prices, rate, rating, reaction  # noqa: E402
+from news_reader import (  # noqa: E402
+    agree,
+    alpaca,
+    label,
+    prices,
+    rate,
+    rating,
+    reaction,
+    report,
+)
 
 
 def article(number=1, symbols=("AAPL",), created="2026-05-01T10:00:00Z", updated=None, **more):
@@ -455,6 +464,73 @@ class Reaction(unittest.TestCase):
         self.assertAlmostEqual(difference[0], model[0] - words[0])
         self.assertGreater(difference[1][0], 0)
         self.assertTrue(words[1][0] < 0 < words[1][1])
+
+
+class Report(unittest.TestCase):
+    UNTIL = datetime.datetime(2026, 5, 20, 12, tzinfo=datetime.timezone.utc)
+
+    def news(self, *rows):
+        ratings = [
+            {"id": str(n), "company": "AAPL", "effect": e, "importance": i, "known_at": t}
+            for n, (e, i, t) in enumerate(rows)
+        ]
+        articles = [{"id": str(n), "headline": f"Item {n}"} for n in range(len(rows))]
+        return report.recent_news(ratings, articles, self.UNTIL)["AAPL"]
+
+    def test_score(self):
+        self.assertEqual(report.news_score(0, 0), 50)
+        self.assertEqual(report.news_score(3, 0), 75)
+        self.assertEqual(report.news_score(0, 3), 25)
+        self.assertEqual(report.news_score(7, 7), 50)
+
+    def test_only_recent_news_that_was_known(self):
+        found = self.news(
+            ("good", 1, "2026-05-06T12:00:00Z"),
+            ("good", 1, "2026-05-06T12:00:01Z"),
+            ("bad", 3, "2026-05-20T12:00:00Z"),
+            ("bad", 3, "2026-05-20T12:00:01Z"),
+            ("neutral", 1, "2026-05-10T12:00:00Z"),
+        )
+        self.assertEqual(dict(found["count"]), {"good": 1, "bad": 1, "neutral": 1})
+        self.assertAlmostEqual(found["score"], 50 + 50 * (1 - 3) / 7)
+        self.assertEqual([row["headline"] for row in found["shown"]], ["Item 2", "Item 1"])
+
+    def test_shows_the_most_important_and_then_the_newest(self):
+        days = ((1, 18), (2, 10), (2, 12), (3, 8), (1, 19))
+        found = self.news(*(("good", i, f"2026-05-{day:02}T00:00:00Z") for i, day in days))
+        self.assertEqual([r["headline"] for r in found["shown"]], ["Item 3", "Item 2", "Item 1"])
+
+    def test_the_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "market").mkdir()
+            (folder / "market" / "tickers.csv").write_text(
+                "security_id,ticker,from,to\n1,OLD,2020-01-01,2021-01-01\n1,AAPL,2021-01-01,\n"
+                "2,MSFT,2020-01-01,\n"
+            )
+            (folder / "market" / "calendar.csv").write_text("date\n2026-05-18\n2026-05-19\n")
+            (folder / "ranking.csv").write_text(
+                "security_id,score,fundamentals,momentum,valuation,risk\n"
+                "1,40.4,1,2,3,4\n2,80.6,5,6,7,8\n"
+            )
+            ranked, last_day = report.read_ranking(folder)
+        self.assertEqual([row["ticker"] for row in ranked], ["MSFT", "AAPL"])
+        self.assertEqual(last_day, "2026-05-19")
+        rows = [{"id": "1", "company": "AAPL", "effect": "good", "importance": 2,
+                 "known_at": "2026-05-19T00:00:00Z"}]  # fmt: skip
+        news = report.recent_news(rows, [{"id": "1", "headline": "<script>x COMPANY"}], self.UNTIL)
+        text = report.page(ranked, last_day, news, self.UNTIL)
+        self.assertLess(text.index("Microsoft"), text.index("Apple"))
+        self.assertIn("&lt;script&gt;x", text)
+        self.assertNotIn("<script", text)
+        self.assertIn("Good, notable", text)
+        self.assertIn("No clear news", text)
+        self.assertIn("2026-05-19", text)
+        self.assertIn("Not ranked", text)
+        self.assertNotRegex(text, "ROWS|LEFT_OUT|NEWS_|PRICE_DAY|COMPANIES")
+        news["AAPL"]["shown"][0]["headline"] = "COMPANIES and LEFT_OUT"
+        text = report.page(ranked, last_day, news, self.UNTIL)
+        self.assertIn("COMPANIES and LEFT_OUT", text)
 
 
 if __name__ == "__main__":

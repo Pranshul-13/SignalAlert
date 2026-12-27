@@ -47,6 +47,9 @@ python3 -m news_reader.label       # Rate a sample yourself, in the browser.
 python3 -m news_reader.agree       # Compare the model with yourself.
 python3 -m news_reader.prices      # Download prices.
 python3 -m news_reader.reaction    # Compare the ratings with the market.
+
+./build/release/signalforge rank --from data/sharadar --out out/rank
+python3 -m news_reader.report --rank out/rank   # Write out/report.html: the ranking with its news.
 ```
 
 New AWS accounts may send 20 requests a minute, so 20 articles share a request. The whole run took about half an hour.
