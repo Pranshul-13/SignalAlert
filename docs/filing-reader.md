@@ -2,7 +2,7 @@
 
 Companies announce results in a press release, days or weeks before the full quarterly report. A language model can read figures from the release on the same day. This part measures how often it reads them correctly.
 
-**Status:** the test set, the scoring and a rule-based reader work on real filings. A first language model, Amazon Nova 2 Lite, has read the development companies. No model has been scored on the held-out companies yet.
+**Status:** the test set, the scoring and a rule-based reader work on real filings. A language model, Amazon Nova 2 Lite, reads 94.4% of the figures correctly on held-out companies, where the rules reach 70.5%.
 
 ## Results so far
 
@@ -11,12 +11,21 @@ The test set has 270 real releases of 30 companies, filed from October 2024 to D
 | Reader | Development, 10 companies | Held out, 20 companies | 95% interval, held out |
 | --- | ---: | ---: | --- |
 | Fixed rules, no language model | 77.6% | **70.5%** | 68% to 73% |
-| Amazon Nova 2 Lite, first prompt | 93.1% | not scored yet | |
-| Amazon Nova 2 Lite, second prompt | 93.5% | not scored yet | |
+| Amazon Nova 2 Lite, first prompt | 93.1% | not scored | |
+| Amazon Nova 2 Lite, second prompt | 93.5% | not scored | |
+| Amazon Nova 2 Lite, final prompt | 94.5% | **94.4%** | 93% to 96% |
 
-On the altered copies of the development releases, Nova 2 Lite read 90.1% correctly with the first prompt and 91.2% with the second. It never reported an original figure, so it reads instead of remembering. Each run read 90 releases and their altered copies, and cost about $0.73.
+On the altered copies of the development releases, Nova 2 Lite read 90.1% correctly with the first prompt, 91.2% with the second and 93.3% with the final one. It never reported an original figure, so it reads instead of remembering. Each run read 90 releases and their altered copies, and cost about $0.73.
 
 The second prompt names the mistakes of the first run. Shareholders' equity rose from 85% to 94%, and net income fell from 99% to 95%. Operating cash flow stayed at 67%: when a table prints the quarter before the year to date, the model still takes the first column. The overall difference of two figures is too small to call an improvement.
+
+With the final prompt, the model copies the cash flow of every period with its length, and the program takes the longest. That raised operating cash flow to 82%. The prompt was fixed on December 26, 2026, before any model read a held-out release, and the held-out companies were scored once.
+
+On held-out companies, the model read 940 of 996 figures correctly, and 941 on the altered copies, again without reporting an original figure. By figure: revenue, diluted earnings per share, total assets and shareholders' equity 100%, cash 98%, net income 89%, operating cash flow 75%. It was better than the rules on 14 of 20 companies, equal on 2 and worse on 4. Its weakest companies are Goldman Sachs (68%) and Disney (85%).
+
+The interval above treats every figure as independent, but the figures of one company go wrong together. Drawing the 20 companies again at random gives 92% to 97% for the model, and a lead over the rules of 11 to 40 points. A run over all 180 releases and their altered copies cost about $1.59, by the prices given to the program.
+
+On the development companies, the largest known weakness is UnitedHealth's cash, where the model takes the total that includes short-term investments.
 
 The rules were written by looking at the development companies only, and scored once on the others. By figure, on held-out companies: total assets 87%, diluted earnings per share 80%, cash 74%, shareholders' equity 68%, net income 66%, operating cash flow 66%, revenue 58%.
 
@@ -65,7 +74,7 @@ The 95% interval is Wilson's. It treats answers as independent, although figures
 
 Models will run through **Amazon Bedrock**, which offers models of several companies behind one interface. Comparing their accuracy and cost on the same releases is the goal. Each provider sits behind a small interface, so Azure or a model on the user's own computer can be added.
 
-The model copies each number as printed, with its unit and a quote. The program does the arithmetic, because models make mistakes with zeros. A figure that it can't use, such as one with an unknown unit, counts as missing, and the rest of the reply still counts. The prompt is in `filing_reader/prompt.py`.
+The model copies each number as printed, with its unit, the months it covers and a quote. For operating cash flow it copies every period of the fiscal year, and the program takes the longest, which is the year to date. The program does the arithmetic, because models make mistakes with zeros. A figure that it can't use, such as one with an unknown unit, counts as missing, and the rest of the reply still counts. The prompt is in `filing_reader/prompt.py`.
 
 Three things protect the budget:
 
