@@ -65,7 +65,7 @@ The 95% interval is Wilson's. It treats answers as independent, although figures
 
 Models will run through **Amazon Bedrock**, which offers models of several companies behind one interface. Comparing their accuracy and cost on the same releases is the goal. Each provider sits behind a small interface, so Azure or a model on the user's own computer can be added.
 
-The model copies each number as printed, with its unit and a quote. The program does the arithmetic, because models make mistakes with zeros. A figure that it can't use, such as one with an unknown unit, counts as missing, and the rest of the reply still counts. The prompt is in `filing_reader/prompt.py`.
+The model copies each number as printed, with its unit, the months it covers and a quote. For operating cash flow it copies every period of the fiscal year, and the program takes the longest, which is the year to date. The program does the arithmetic, because models make mistakes with zeros. A figure that it can't use, such as one with an unknown unit, counts as missing, and the rest of the reply still counts. The prompt is in `filing_reader/prompt.py`.
 
 Three things protect the budget:
 
