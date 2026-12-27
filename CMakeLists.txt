@@ -56,6 +56,20 @@ target_link_libraries(signalforge_core PRIVATE signalforge_warnings PUBLIC Threa
 add_executable(signalforge apps/main.cpp)
 target_link_libraries(signalforge PRIVATE signalforge_core signalforge_warnings)
 
+# The order book and its server use Linux sockets.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(signalforge_exchange src/exchange/journal.cpp src/exchange/server.cpp)
+  target_link_libraries(signalforge_exchange PUBLIC signalforge_core
+                                             PRIVATE signalforge_warnings)
+  add_executable(signalforge_exchange_server apps/exchange_server.cpp)
+  set_target_properties(signalforge_exchange_server PROPERTIES OUTPUT_NAME signalforge_exchange)
+  target_link_libraries(signalforge_exchange_server PRIVATE signalforge_exchange
+                                                            signalforge_warnings)
+  add_executable(signalforge_exchange_load apps/exchange_load.cpp)
+  target_link_libraries(signalforge_exchange_load PRIVATE signalforge_exchange
+                                                          signalforge_warnings)
+endif()
+
 if(SIGNALFORGE_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)

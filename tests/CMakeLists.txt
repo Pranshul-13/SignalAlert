@@ -131,3 +131,14 @@ set_tests_properties(import.write PROPERTIES FIXTURES_REQUIRED import_original
 set_tests_properties(import.run PROPERTIES FIXTURES_REQUIRED import_tables
                                            FIXTURES_SETUP import_result)
 set_tests_properties(import.compare import.reference PROPERTIES FIXTURES_REQUIRED import_result)
+
+# A program of its own, because it counts every heap allocation.
+if(TARGET signalforge_exchange)
+  add_executable(signalforge_exchange_tests exchange_test.cpp)
+  target_link_libraries(signalforge_exchange_tests PRIVATE signalforge_exchange
+                                                           signalforge_warnings GTest::gtest_main)
+  gtest_discover_tests(signalforge_exchange_tests)
+  add_test(NAME exchange.recovery
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/exchange_recovery_test.py
+                   $<TARGET_FILE:signalforge_exchange_server> ${CMAKE_CURRENT_BINARY_DIR}/recovery)
+endif()

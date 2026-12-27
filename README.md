@@ -161,6 +161,12 @@ All of these run in CI.
 | Accounting | Trades and corporate actions alone explain the cash and holdings of every day, and splits and dividends create no profit |
 | Determinism | A sweep writes identical files at every thread count, and ThreadSanitizer finds no data races |
 
+## Order book server
+
+A second component: a price-time priority limit order book with a binary TCP protocol, lock-free
+queues between its threads and a write-ahead log for crash recovery.
+[docs/exchange.md](docs/exchange.md) has the design, the measurements and their limits.
+
 ## Roadmap
 
 Each milestone must pass its check before the next one starts.
