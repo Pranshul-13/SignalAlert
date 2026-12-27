@@ -6,9 +6,11 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -161,7 +163,8 @@ class Rating(unittest.TestCase):
     def test_person_and_model_get_the_same_definitions(self):
         self.assertIn(rating.DEFINITIONS, rating.SYSTEM)
         shown = []
-        label.label([(stored(), "AAPL")], Path("/nonexistent/x"), lambda _: "q", shown.append)
+        session = label.Session([(stored(), "AAPL")], Path("/nonexistent/x"))
+        label.in_terminal(session, lambda _: "q", shown.append)
         self.assertIn(rating.DEFINITIONS, shown)
         self.assertTrue(any(rating.text(stored()) in part for part in shown))
 
@@ -225,7 +228,8 @@ class Label(unittest.TestCase):
 
     def run_with(self, *answers):
         answers = list(answers)
-        return label.label(self.questions, self.path, lambda _: answers.pop(0), lambda _: None)
+        session = label.Session(self.questions, self.path)
+        return label.in_terminal(session, lambda _: answers.pop(0), lambda _: None)
 
     def effects(self):
         return [(r["id"], r["effect"], r["importance"]) for r in alpaca.load(self.path)]
@@ -238,6 +242,42 @@ class Label(unittest.TestCase):
     def test_undo_and_mistyped_answers(self):
         self.assertTrue(self.run_with("u", "g", "g4", "?", "g1", "u", "b1", "n", "n"))
         self.assertEqual(self.effects()[0], ("0", "bad", 1))
+
+    def test_the_page(self):
+        running, address = label.server(label.Session(self.questions, self.path))
+        threading.Thread(target=running.serve_forever, daemon=True).start()
+        self.addCleanup(running.server_close)
+        self.addCleanup(running.shutdown)
+        self.assertTrue(address.startswith("http://127.0.0.1:"))
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        def ask(path, given=None):
+            data = None if given is None else json.dumps(given).encode()
+            with direct.open(urllib.parse.urljoin(address, path), data) as response:
+                return response.read().decode()
+
+        self.assertIn("major: it could change", ask(""))
+        state = json.loads(ask("state"))
+        self.assertEqual((state["done"], state["total"], state["company"]), (0, 3, "Apple"))
+        state = json.loads(ask("answer", {"answer": "g3", "id": "0"}))
+        self.assertEqual((state["done"], state["id"]), (1, "1"))
+        # A second click that arrives late must not answer the next article.
+        self.assertEqual(json.loads(ask("answer", {"answer": "g3", "id": "0"}))["done"], 1)
+        self.assertEqual(json.loads(ask("answer", {"answer": "u", "id": "1"}))["done"], 0)
+        for path, given, code in (
+            ("/state", None, 404),
+            ("/", None, 404),
+            ("/answer", {"answer": "g3", "id": "0"}, 404),
+            ("answer", ["g3"], 400),
+        ):
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                ask(path, given)
+            self.assertEqual(caught.exception.code, code)
+            caught.exception.close()
+        for number in range(3):
+            state = json.loads(ask("answer", {"answer": "n", "id": str(number)}))
+        self.assertEqual(state, {"done": 3, "total": 3})
+        self.assertEqual(len(self.effects()), 3)
 
     def test_the_sample_does_not_depend_on_the_order(self):
         articles = [stored(n) for n in range(500)]
