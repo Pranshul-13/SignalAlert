@@ -11,12 +11,15 @@ The test set has 270 real releases of 30 companies, filed from October 2024 to D
 | Reader | Development, 10 companies | Held out, 20 companies | 95% interval, held out |
 | --- | ---: | ---: | --- |
 | Fixed rules, no language model | 77.6% | **70.5%** | 68% to 73% |
-| Amazon Nova 2 Lite, first prompt | 93.1% | not scored yet | |
-| Amazon Nova 2 Lite, second prompt | 93.5% | not scored yet | |
+| Amazon Nova 2 Lite, first prompt | 93.1% | not scored | |
+| Amazon Nova 2 Lite, second prompt | 93.5% | not scored | |
+| Amazon Nova 2 Lite, final prompt | 94.5% | not scored yet | |
 
-On the altered copies of the development releases, Nova 2 Lite read 90.1% correctly with the first prompt and 91.2% with the second. It never reported an original figure, so it reads instead of remembering. Each run read 90 releases and their altered copies, and cost about $0.73.
+On the altered copies of the development releases, Nova 2 Lite read 90.1% correctly with the first prompt, 91.2% with the second and 93.3% with the final one. It never reported an original figure, so it reads instead of remembering. Each run read 90 releases and their altered copies, and cost about $0.73.
 
 The second prompt names the mistakes of the first run. Shareholders' equity rose from 85% to 94%, and net income fell from 99% to 95%. Operating cash flow stayed at 67%: when a table prints the quarter before the year to date, the model still takes the first column. The overall difference of two figures is too small to call an improvement.
+
+With the final prompt, the model copies the cash flow of every period with its length, and the program takes the longest. That raised operating cash flow to 82%. The prompt was fixed on December 26, 2026, before any model read a held-out release. The largest known weakness left is UnitedHealth's cash, where the model takes the total that includes short-term investments.
 
 The rules were written by looking at the development companies only, and scored once on the others. By figure, on held-out companies: total assets 87%, diluted earnings per share 80%, cash 74%, shareholders' equity 68%, net income 66%, operating cash flow 66%, revenue 58%.
 
