@@ -357,8 +357,8 @@ class Score(unittest.TestCase):
         self.assertEqual(score.interval(0, 0), (0.0, 1.0))
 
 
-def figure(field, number, unit="millions", quote="q"):
-    return {"field": field, "number": number, "unit": unit, "quote": quote}
+def figure(field, number, unit="millions", quote="q", months=3):
+    return {"field": field, "number": number, "unit": unit, "months": months, "quote": quote}
 
 
 def reply(*figures, stopped="end_turn", tokens=(1000, 100)):
@@ -410,6 +410,27 @@ class Prompt(unittest.TestCase):
 
     def test_an_unusable_first_answer_is_not_replaced(self):
         text = reply(figure("cash", 1, "lakhs"), figure("cash", 2))["text"]
+        self.assertEqual(prompt.parse(text), {})
+
+    def test_takes_cash_flow_of_the_longest_period(self):
+        flow = "operating_cash_flow"
+        quarter, to_date = figure(flow, 1, months=3), figure(flow, 2, months=9)
+        for figures in ((quarter, to_date), (to_date, quarter)):
+            self.assertEqual(prompt.parse(reply(*figures)["text"])[flow]["value"], 2e6)
+        # Without a usable length, the first entry counts.
+        for bad in (None, "12", 24, True, -3, [9]):
+            text = reply(quarter, figure(flow, 2, months=bad))["text"]
+            self.assertEqual(prompt.parse(text)[flow]["value"], 1e6, bad)
+        same = reply(quarter, figure(flow, 2, months=3))["text"]
+        self.assertEqual(prompt.parse(same)[flow]["value"], 1e6)
+
+    def test_a_longer_period_of_another_figure_does_not_win(self):
+        text = reply(figure("revenue", 1, months=3), figure("revenue", 2, months=9))["text"]
+        self.assertEqual(prompt.parse(text), {"revenue": {"value": 1e6, "quote": "q"}})
+
+    def test_an_unusable_longest_period_is_not_replaced(self):
+        flow = "operating_cash_flow"
+        text = reply(figure(flow, 1), figure(flow, None, months=9))["text"]
         self.assertEqual(prompt.parse(text), {})
 
     def test_accepts_other_spellings_of_units(self):
