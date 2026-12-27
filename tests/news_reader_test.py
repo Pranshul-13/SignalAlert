@@ -124,8 +124,17 @@ def stored(number=1, companies=("AAPL",), **more):
     return {"id": str(number), "companies": list(companies)} | known | texts | more
 
 
-def rated(effect="good", importance=2, quote="wins a big order"):
-    return json.dumps({"quote": quote, "effect": effect, "importance": importance})
+def rated(effect="good", importance=2, quote="wins a big order", article=1):
+    return {"article": article, "quote": quote, "effect": effect, "importance": importance}
+
+
+def reply_with(*ratings):
+    return json.dumps({"ratings": list(ratings)})
+
+
+def rate_everything(message):
+    """A reply that rates every article of a message."""
+    return reply_with(*(rated(article=n + 1) for n in range(message.count("<article>"))))
 
 
 class FakeModel:
@@ -141,24 +150,37 @@ class FakeModel:
         self.asked.append((system, message, schema, max_tokens))
         if len(self.asked) == self.error_at:
             raise RuntimeError("expired key")
-        return {"text": self.text, "stopped": "end", "input_tokens": 100, "output_tokens": 10}
+        text = self.text(message) if callable(self.text) else self.text
+        return {"text": text, "stopped": "end", "input_tokens": 100, "output_tokens": 10}
 
 
 class Rating(unittest.TestCase):
     def test_reads_a_reply(self):
-        found = rating.parse("Sure:\n```json\n" + rated("Bad", 3) + "\n```")
-        self.assertEqual((found["effect"], found["importance"]), ("bad", 3))
+        text = "Sure:\n```json\n" + reply_with(rated("Bad", 3, article=2), rated()) + "\n```"
+        first, second = rating.parse(text, 2)
+        self.assertEqual((first["effect"], first["importance"]), ("good", 2))
+        self.assertEqual((second["effect"], second["importance"]), ("bad", 3))
 
     def test_neutral_news_is_never_important(self):
-        self.assertEqual(rating.parse(rated("neutral", 3))["importance"], 1)
+        self.assertEqual(rating.parse(reply_with(rated("neutral", 3)), 1)[0]["importance"], 1)
 
-    def test_rejects_anything_else(self):
+    def test_an_unusable_rating_does_not_spoil_the_others(self):
         importances = (0, 4, True, "2", None)
-        for text in (
-            "", "good", "}{", "{}", "[1]", rated("great"), *(rated("good", i) for i in importances)
-        ):  # fmt: skip
+        for bad in (1, {}, rated("great"), *(rated("good", i) for i in importances)):
+            first, second = rating.parse(reply_with(bad, rated(article=2)), 2)
+            self.assertIsNone(first, bad)
+            self.assertIsNotNone(second, bad)
+
+    def test_numbers_must_fit(self):
+        self.assertEqual(rating.parse(reply_with(rated(), rated("bad")), 1), [None])
+        for numbers in ((0, 2), ("1",), (True,), (None,)):
+            text = reply_with(*(rated(article=number) for number in numbers))
+            self.assertEqual(rating.parse(text, 1), [None], numbers)
+
+    def test_rejects_a_reply_without_ratings(self):
+        for text in ("", "good", "}{", "{}", '{"ratings": 1}'):
             with self.assertRaises(ValueError, msg=text):
-                rating.parse(text)
+                rating.parse(text, 1)
 
     def test_person_and_model_get_the_same_definitions(self):
         self.assertIn(rating.DEFINITIONS, rating.SYSTEM)
@@ -182,41 +204,81 @@ class Rate(unittest.TestCase):
         return read.Asker(model, read.Budget(1, 1, limit), self.directory, rating, 400)
 
     def test_rates_each_company_and_checks_the_quote(self):
-        model = FakeModel(rated(quote="Wins a BIG\norder"))
+        model = FakeModel(
+            reply_with(
+                rated(quote="Wins a BIG\norder"),
+                rated("bad", article=2),
+                rated(quote="x", article=3),
+            )
+        )
         asked = rate.questions([stored(1, ("AAPL", "MSFT")), stored(2, headline="Other")])
         rows, counts = rate.rate_all(self.asker(model), asked, 2)
-        self.assertEqual([(r["id"], r["company"]) for r in rows],
-                         [("1", "AAPL"), ("1", "MSFT"), ("2", "AAPL")])  # fmt: skip
-        self.assertEqual([r["quote_found"] for r in rows], [True, True, False])
-        self.assertEqual(counts["rated"], 3)
+        self.assertEqual(
+            [(r["id"], r["company"], r["effect"], r["quote_found"]) for r in rows],
+            [("1", "AAPL", "good", True), ("1", "MSFT", "bad", True), ("2", "AAPL", "good", False)],
+        )
+        self.assertEqual((counts["rated"], len(model.asked)), (3, 1))
         self.assertNotIn("quote", rows[0])  # Ratings hold no words of a licensed article.
-        self.assertEqual({a[0] for a in model.asked}, {rating.SYSTEM})
-        self.assertEqual({a[3] for a in model.asked}, {400})
+        self.assertEqual((model.asked[0][0], model.asked[0][3]), (rating.SYSTEM, 400))
+        self.assertIn("Article 2. Company: Microsoft (MSFT)", model.asked[0][1])
+
+    def test_every_rating_goes_to_its_own_article(self):
+        def by_text(message):
+            parts = message.split("Article ")[1:]
+            effects = ["bad" if "loses" in part else "good" for part in parts]
+            return reply_with(*(rated(e, article=n) for n, e in enumerate(effects, 1)))
+
+        articles = [stored(n, headline="loses" if n % 3 else "wins") for n in range(65)]
+        rows, _ = rate.rate_all(self.asker(FakeModel(by_text)), rate.questions(articles), 4)
+        self.assertEqual({r["id"]: r["effect"] for r in rows},
+                         {str(n): "bad" if n % 3 else "good" for n in range(65)})  # fmt: skip
+
+    def test_asks_once_more_for_what_is_missing(self):
+        asked = rate.questions([stored(n, content=str(n)) for n in range(30)])
+        model = FakeModel(reply_with(rated()))
+        rows, counts = rate.rate_all(self.asker(model), asked, 1)
+        # 2 requests give 2 ratings, and 2 more for the other 28 give another 2.
+        self.assertEqual((len(rows), counts["not usable"], len(model.asked)), (4, 26, 4))
+        self.assertEqual(len({r["id"] for r in rows}), 4)
 
     def test_never_pays_twice(self):
-        model = FakeModel(rated())
-        for _ in range(2):
-            rows, _ = rate.rate_all(self.asker(model), rate.questions([stored()]), 1)
-        self.assertEqual((len(model.asked), len(rows)), (1, 1))
+        model = FakeModel(rate_everything)
+        articles = [stored(n, content=str(n)) for n in range(40)]
+        for number in (40, 45):
+            articles += [stored(n, content=str(n)) for n in range(len(articles), number)]
+            rows, _ = rate.rate_all(self.asker(model), rate.questions(articles), 1)
+            self.assertEqual(len(rows), number)
+        self.assertEqual(len(model.asked), 3)
 
     def test_stops_at_the_limit(self):
-        model = FakeModel(rated())
-        asked = rate.questions([stored(n, content=str(n)) for n in range(50)])
-        asker = self.asker(model, 0.002)
-        _, counts = rate.rate_all(asker, asked, 1)
+        model = FakeModel(rate_everything)
+        asked = rate.questions([stored(n, content=str(n)) for n in range(500)])
+        asker = self.asker(model, 0.004)
+        rows, counts = rate.rate_all(asker, asked, 1)
         self.assertGreater(counts["not asked"], 0)
-        self.assertLessEqual(asker.budget.spent, 0.002)
+        self.assertEqual(counts["not asked"] + len(rows), 500)
+        self.assertLessEqual(asker.budget.spent, 0.004)
 
     def test_an_error_stops_the_rest(self):
-        model = FakeModel(rated(), error_at=2)
-        asked = rate.questions([stored(n, content=str(n)) for n in range(200)])
+        model = FakeModel(rate_everything, error_at=2)
+        asked = rate.questions([stored(n, content=str(n)) for n in range(2000)])
         with self.assertRaisesRegex(RuntimeError, "expired key"):
             rate.rate_all(self.asker(model), asked, 1)
         self.assertLess(len(model.asked), 5)
 
-    def test_an_unusable_reply_is_counted_and_left_out(self):
-        rows, counts = rate.rate_all(self.asker(FakeModel("no")), rate.questions([stored()]), 1)
-        self.assertEqual((rows, counts["not usable"]), ([], 1))
+    def test_requests_are_spaced_out(self):
+        now, starts = [100.0], []
+
+        def sleep(seconds):
+            now[0] += seconds
+            starts.append(now[0])
+
+        paced = rate.Paced(FakeModel("x"), 20, lambda: now[0], sleep)
+        for _ in range(3):
+            paced.ask("s", "m", {}, 1)
+        now[0] += 60
+        paced.ask("s", "m", {}, 1)
+        self.assertEqual(starts, [100, 103, 106, 166])
 
 
 class Label(unittest.TestCase):

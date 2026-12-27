@@ -2,8 +2,9 @@
 
 Usage: python3 -m news_reader.rate --model ID --input-price X --output-price Y [--dry-run]
 
-Prices are in dollars per million tokens. --max-cost stops a run before it costs more. Replies are
-saved, so stopping and starting again never pays twice for the same question.
+New AWS accounts may only send 20 requests a minute, so a request holds many articles, and requests
+are spaced out. Prices are in dollars per million tokens. --max-cost stops a run before it costs
+more. Replies are saved, so stopping and starting again never pays twice for the same question.
 """
 
 import argparse
@@ -11,13 +12,35 @@ import collections
 import concurrent.futures
 import json
 import threading
+import time
 from pathlib import Path
 
 from filing_reader.read import Asker, Budget, OverBudget, input_tokens, positive
 from news_reader import alpaca, rating
 
-MAX_OUTPUT_TOKENS = 400
-USUAL_OUTPUT_TOKENS = 70
+ARTICLES_PER_REQUEST = 20
+MAX_OUTPUT_TOKENS = 4000
+USUAL_OUTPUT_TOKENS_PER_ARTICLE = 50
+
+
+class Paced:
+    """A provider that starts at most so many requests a minute."""
+
+    def __init__(self, provider, per_minute, clock=time.monotonic, sleep=time.sleep):
+        self.provider = provider
+        self.settings = provider.settings
+        self.gap = 60 / per_minute
+        self.clock = clock
+        self.sleep = sleep
+        self.next_start = 0.0
+        self.lock = threading.Lock()
+
+    def ask(self, *question):
+        with self.lock:
+            start = max(self.clock(), self.next_start)
+            self.next_start = start + self.gap
+        self.sleep(max(0.0, start - self.clock()))
+        return self.provider.ask(*question)
 
 
 def questions(articles):
@@ -25,46 +48,79 @@ def questions(articles):
     return [(article, company) for article in articles for company in article["companies"]]
 
 
+def batches(asked):
+    """Groups of questions, one for each request.
+
+    The groups never change when articles are added at the end, so saved replies stay useful.
+    """
+    size = ARTICLES_PER_REQUEST
+    return [asked[start : start + size] for start in range(0, len(asked), size)]
+
+
+def finished_row(article, company, found):
+    """What is kept of a rating. It holds no words of the article, because those are licensed."""
+    words = " ".join(rating.text(article).split()).lower()
+    quote = " ".join(found["quote"].split()).lower()
+    return {
+        "id": article["id"],
+        "company": company,
+        "known_at": article["known_at"],
+        "effect": found["effect"],
+        "importance": found["importance"],
+        "quote_found": bool(quote) and quote in words,
+    }
+
+
 def rate_all(asker, asked, jobs, progress=lambda done: None):
-    """Returns the ratings and counts. An error, Ctrl+C or the cost limit stops it."""
+    """Returns the ratings and counts. An error, Ctrl+C or the cost limit stops it.
+
+    Articles without a usable rating are asked once more, in new groups.
+    """
     counts = collections.Counter()
     stop = threading.Event()
 
-    def rate(question):
-        article, company = question
+    def rate(group):
         if stop.is_set():
-            return None, "not asked", None
+            return group, None, None
         try:
-            reply, _ = asker.ask(rating.user_message(article, company))
+            reply, _ = asker.ask(rating.user_message(group))
         except OverBudget:
             stop.set()
-            return None, "not asked", None
+            return group, None, None
         except BaseException:
             stop.set()
             raise
         try:
-            found = rating.parse(reply["text"])
+            return group, rating.parse(reply["text"], len(group)), reply
         except ValueError:
-            return None, "not usable", reply
-        words = " ".join(rating.text(article).split()).lower()
-        quote = " ".join(found.pop("quote").split()).lower()
-        row = {"id": article["id"], "company": company, "known_at": article["known_at"]} | found
-        return row | {"quote_found": bool(quote) and quote in words}, "rated", reply
+            return group, [None] * len(group), reply
 
     rows = []
-    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        try:
-            for done, (row, outcome, reply) in enumerate(pool.map(rate, asked), 1):
-                counts[outcome] += 1
-                if row:
-                    rows.append(row)
-                if reply:
+    left = asked
+    for last_time in (False, True):
+        again = []
+        with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+            try:
+                for group, found, reply in pool.map(rate, batches(left)):
+                    if reply is None:
+                        counts["not asked"] += len(group)
+                        continue
                     counts["input tokens"] += reply["input_tokens"]
                     counts["output tokens"] += reply["output_tokens"]
-                progress(done)
-        except BaseException:
-            stop.set()  # Otherwise the pool would first ask all remaining questions.
-            raise
+                    for question, one in zip(group, found):
+                        if one:
+                            rows.append(finished_row(*question, one))
+                        else:
+                            again.append(question)
+                    progress(len(rows))
+            except BaseException:
+                stop.set()  # Otherwise the pool would first ask all remaining questions.
+                raise
+        left = again
+        if last_time:
+            counts["not usable"] = len(again)
+    counts["rated"] = len(rows)
+    rows.sort(key=lambda row: (row["known_at"], row["id"], row["company"]))
     return rows, counts
 
 
@@ -77,7 +133,8 @@ def main():
     parser.add_argument("--data", type=Path, default=Path("data/news"))
     parser.add_argument("--limit", type=int, help="number of articles (default: all)")
     parser.add_argument("--region", default="us-east-1")
-    parser.add_argument("--jobs", type=int, default=4, help="requests at a time (default 4)")
+    parser.add_argument("--jobs", type=int, default=6, help="requests at a time (default 6)")
+    parser.add_argument("--per-minute", type=positive, default=18, help="requests (default 18)")
     parser.add_argument("--no-schema", action="store_true", help="for models without JSON schemas")
     parser.add_argument("--dry-run", action="store_true", help="only show the expected cost")
     options = parser.parse_args()
@@ -89,11 +146,12 @@ def main():
     if not asked:
         raise SystemExit("There are no articles. Run news_reader.alpaca first.")
     budget = Budget(options.input_price, options.output_price, options.max_cost)
-    tokens = sum(input_tokens(rating.user_message(*q), rating) for q in asked)
-    expected = budget.cost(tokens, USUAL_OUTPUT_TOKENS * len(asked))
+    groups = batches(asked)
+    tokens = sum(input_tokens(rating.user_message(group), rating) for group in groups)
+    expected = budget.cost(tokens, USUAL_OUTPUT_TOKENS_PER_ARTICLE * len(asked))
     print(
-        f"{len(asked):,} articles to rate, about {tokens / 1e6:.1f} million input tokens,"
-        f" or about ${expected:.2f}. The limit is ${options.max_cost:.2f}.",
+        f"{len(asked):,} articles to rate in {len(groups):,} requests, about ${expected:.2f} and"
+        f" {len(groups) / options.per_minute:.0f} minutes. The limit is ${options.max_cost:.2f}.",
         flush=True,
     )
     if options.dry_run:
@@ -101,12 +159,12 @@ def main():
 
     from filing_reader.bedrock import Bedrock  # noqa: PLC0415
 
-    provider = Bedrock(options.model, options.region, use_schema=not options.no_schema)
+    bedrock = Bedrock(options.model, options.region, use_schema=not options.no_schema)
+    provider = Paced(bedrock, options.per_minute)
     asker = Asker(provider, budget, options.data / "replies", rating, MAX_OUTPUT_TOKENS)
 
     def progress(done):
-        if done % 100 == 0 or done == len(asked):
-            print(f"{done:,} of {len(asked):,} done, ${budget.spent:.4f} spent", flush=True)
+        print(f"{done:,} of {len(asked):,} rated, ${budget.spent:.4f} spent", flush=True)
 
     try:
         rows, counts = rate_all(asker, asked, options.jobs, progress)
