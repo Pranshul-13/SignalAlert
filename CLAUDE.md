@@ -46,6 +46,10 @@ python3 -m filing_reader.score out/baseline.jsonl
 python3 -m filing_reader.read --model ID --input-price X --output-price Y --dry-run   # Without --dry-run it costs money.
 python3 tests/filing_reader_test.py
 
+# News reader: its results and all commands are in docs/news-reader.md
+python3 -m news_reader.reaction   # Needs data/news, which the user downloads with their own keys.
+python3 tests/news_reader_test.py
+
 # Format, as CI checks it
 git ls-files '*.cpp' '*.hpp' | xargs clang-format-18 -i
 ```
@@ -73,11 +77,13 @@ CSV files -> reference/backtest.py repeats the run and compares
 - **`run_sweep`** runs many backtests on `parallel_for`. `FactorTable` computes factor scores once per date and shares them, because they don't depend on weights, positions or costs. `reality_check` corrects the best result for the number of tries.
 - **`reference/backtest.py`** is an independent, deliberately slow version of the engine. CTest runs it on every strategy, on generated markets and an imported one.
 - **`filing_reader/`** is a Python package beside the engine. It measures how well a program reads earnings releases. `docs/filing-reader.md` explains the test set and every number. `read.py` asks a model through a provider with `settings()` and `ask()`. `bedrock.py` is the only file that needs boto3.
+- **`news_reader/`** rates news with a model and compares the ratings with a person and with market moves. It reuses the runner and the provider of the filing reader.
 
 ## Rules that keep results honest
 
 - Never ask for, print or store a cloud key. The user runs paid models on their own computer.
 - In the filing reader, develop prompts and rules on the `dev` split only. Score the `test` split once, when they are final, and report that number.
+- Don't change the news prompt because of the 120 articles that a person rated, or the rules in `news_reader/reaction.py` because of its results.
 - Every row that can become public later than the date it describes has a `known_at`. Never infer availability from `date`, `effective` or `period_end`.
 - Never pass `PointInTimeStore`, `MarketData` or a delisting date to a scorer. A delisting reaches a strategy only as an announced corporate action.
 - Key everything by `SecurityId`. Tickers are renamed and reused.
@@ -107,6 +113,7 @@ CSV files -> reference/backtest.py repeats the run and compares
 - Session times are fixed in UTC and ignore daylight saving. The importer stamps every bar 21:00 UTC, and `validate()` rejects earlier times.
 - Sharadar gives no announcement dates for splits and dividends, so they count as known from the start of the day they take effect. Filings count as known from the day after they were filed.
 - The filing reader has been scored on the `test` split: 70.5% for the fixed rules and 94.4% for Amazon Nova 2 Lite. Don't change the rules or the prompt because of these results, or they stop being held-out ones.
+- The news ratings don't predict returns of the next 5 days, so they must not be presented as a signal. `docs/news-reader.md` has the numbers.
 - Statements are quarterly. A trailing-year figure needs four consecutive quarters.
 - Prices are as traded, so any return over several days must be adjusted with the splits and dividends in the `MarketView`.
 
@@ -123,7 +130,7 @@ Where the original project specification differs from the README, the README win
 
 ## Data
 
-Generated output goes in `data/` or `out/`, which are ignored by git. This repository is public: never commit licensed market data, API keys or excerpts of vendor rows, including in tests, which should use the synthetic market, `HandMarket` or made-up files. Do not read licensed rows into a conversation. Write a script that reports counts or pass and fail instead. Do not run `tools/fetch_sharadar.py` unless the user has said they accept Sharadar's terms.
+Generated output goes in `data/` or `out/`, which are ignored by git. This repository is public: never commit licensed market data, API keys or excerpts of vendor rows, including in tests, which should use the synthetic market, `HandMarket` or made-up files. This covers the news and prices in `data/news` too. Do not read licensed rows into a conversation. Write a script that reports counts or pass and fail instead. Do not run `tools/fetch_sharadar.py` unless the user has said they accept Sharadar's terms.
 
 ## Style
 

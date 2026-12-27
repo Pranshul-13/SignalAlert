@@ -2,7 +2,7 @@
 
 A stock research engine in C++20. It ranks stocks and backtests the ranking using only what was known on each simulated day.
 
-> **Status: early development.** It can rank stocks on 18 factors, backtest the ranking, compare it with a benchmark and test many settings in parallel, and a separate Python version checks every trade. Real prices and company financials can be imported, and were checked against SEC filings. There are no meaningful results on real stocks yet, because the free data sample holds only companies that survived. The filing reader and the daily report are planned.
+> **Status: early development.** It can rank stocks on 18 factors, backtest the ranking, compare it with a benchmark and test many settings in parallel, and a separate Python version checks every trade. Real prices and company financials can be imported, and were checked against SEC filings. There are no meaningful results on real stocks yet, because the free data sample holds only companies that survived. A language model reads figures from earnings releases with 94.4% accuracy on held-out companies, and rates news, which is shown beside the ranking. The daily report is in progress.
 
 ## Build and run
 
@@ -147,6 +147,8 @@ flowchart LR
 
 **Filing reader.** A language model extracts seven figures from earnings releases, and its accuracy is measured against the company's later quarterly filing. The test set has 270 real releases of 30 companies. On the 20 companies held out from all tuning, Amazon Nova 2 Lite reads 94.4% of 996 figures correctly. A reader with fixed rules and no model reaches 70.5%. On copies with changed figures it does equally well, so it reads instead of remembering. Its output will appear in the report but never change the score. [docs/filing-reader.md](docs/filing-reader.md) explains the measurements.
 
+**News reader.** The same model rates news about 30 companies as good, bad or neutral. Its 10,839 ratings were compared with a person and with the market, by rules fixed before any price was seen. They fit the moves of the same day a little (rank correlation 0.045) and those of the next 5 days not at all. So news is shown beside a stock's score and never changes it. `docs/news-reader.md` has the results.
+
 ## How it is checked
 
 All of these run in CI.
@@ -171,7 +173,7 @@ Each milestone must pass its check before the next one starts.
 | ☑ | **4. Factors and ranking** | One command produces the full evaluation |
 | ☑ | **5. Performance:** benchmarks and parallel parameter sweeps | Someone else can reproduce the synthetic results |
 | ☑ | **6. Filing reader** | Accuracy is reported on filings held out from prompt tuning |
-| ☐ | **7. Daily report** | To be defined |
+| ☐ | **7. Daily report:** the ranking of real companies with their news beside it | One command updates it with the newest prices and news |
 
 ## Tools
 

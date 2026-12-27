@@ -56,6 +56,8 @@ set_tests_properties(cli.rejects_bad_lists PROPERTIES WILL_FAIL ON)
 
 add_test(NAME filing_reader
          COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/filing_reader_test.py)
+add_test(NAME news_reader
+         COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/news_reader_test.py)
 
 add_test(NAME cli.rejects_mixed_sources COMMAND signalforge backtest --out x --from y --seed 1)
 set_tests_properties(cli.rejects_mixed_sources PROPERTIES WILL_FAIL ON)
