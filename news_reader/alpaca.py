@@ -39,10 +39,10 @@ class Alpaca:
         self.opener = opener
         self.sleep = sleep
 
-    def page(self, parameters):
+    def page(self, parameters, url=URL):
         """One page of results. Raises RuntimeError if Alpaca refuses or stays unavailable."""
-        url = f"{URL}?{urllib.parse.urlencode(parameters)}"
-        request = urllib.request.Request(url, headers=self.headers)
+        address = f"{url}?{urllib.parse.urlencode(parameters)}"
+        request = urllib.request.Request(address, headers=self.headers)
         for attempt in range(6):
             self.sleep(SECONDS_BETWEEN_REQUESTS)
             try:
@@ -50,7 +50,7 @@ class Alpaca:
                     return json.load(response)
             except urllib.error.HTTPError as error:
                 if error.code != 429 and error.code < 500:
-                    meaning = {401: "the keys are wrong", 403: "this account may not read news"}
+                    meaning = {401: "the keys are wrong", 403: "this account may not read this"}
                     reason = meaning.get(error.code, error.reason)
                     raise RuntimeError(f"Alpaca answered {error.code}: {reason}.") from None
                 problem = f"The last answer was {error.code}."
@@ -139,6 +139,14 @@ def report(rows):
     print(f"\nChanged after publishing: {changed:,}. Characters of text: {texts:,}")
 
 
+def from_environment():
+    """Alpaca with the keys of the environment. Exits with a message if there are none."""
+    keys = [os.environ.get(name, "") for name in ("APCA_API_KEY_ID", "APCA_API_SECRET_KEY")]
+    if not all(keys):
+        sys.exit("Set APCA_API_KEY_ID and APCA_API_SECRET_KEY first.")
+    return Alpaca(*keys)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Downloads news from Alpaca.")
     parser.add_argument(
@@ -146,12 +154,9 @@ def main():
     )
     parser.add_argument("--data", type=Path, default=Path("data/news"))
     options = parser.parse_args()
-    keys = [os.environ.get(name, "") for name in ("APCA_API_KEY_ID", "APCA_API_SECRET_KEY")]
-    if not all(keys):
-        sys.exit("Set APCA_API_KEY_ID and APCA_API_SECRET_KEY first.")
+    alpaca = from_environment()
     path = options.data / "articles.jsonl"
     rows = load(path)
-    alpaca = Alpaca(*keys)
     # Yesterday is the last complete day.
     last = datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=1)
     start = options.since

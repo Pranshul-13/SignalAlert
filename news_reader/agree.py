@@ -31,6 +31,10 @@ BAD_WORDS = set(
 )
 
 
+def name(row):
+    return row["id"], row["company"]
+
+
 def by_words(text):
     """The effect by which kind of word is more frequent."""
     words = re.findall(r"[a-z]+", text.lower())
@@ -79,6 +83,11 @@ def main():
     compare("Counting words", [(row["effect"], by_words(texts[row["id"]])) for row, _ in both])
     usual = collections.Counter(person).most_common(1)[0][0]
     compare(f"Always {usual}", [(effect, usual) for effect in person])
+
+    second = {(r["id"], r["company"]): r for r in alpaca.load(options.data / "labels_again.jsonl")}
+    repeated = [(r["effect"], second[key]["effect"]) for r in labels if (key := name(r)) in second]
+    if repeated:
+        compare(f"Person again ({len(repeated)})", repeated)
 
     print("\nPerson down, model across")
     print(f"{'':<10}" + "".join(f"{effect:>9}" for effect in rating.EFFECTS))

@@ -4,6 +4,7 @@
 import datetime
 import io
 import json
+import random
 import sys
 import tempfile
 import threading
@@ -16,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from filing_reader import read  # noqa: E402
-from news_reader import agree, alpaca, label, rate, rating  # noqa: E402
+from news_reader import agree, alpaca, label, prices, rate, rating, reaction  # noqa: E402
 
 
 def article(number=1, symbols=("AAPL",), created="2026-05-01T10:00:00Z", updated=None, **more):
@@ -305,6 +306,13 @@ class Label(unittest.TestCase):
         self.assertTrue(self.run_with("u", "g", "g4", "?", "g1", "u", "b1", "n", "n"))
         self.assertEqual(self.effects()[0], ("0", "bad", 1))
 
+    def test_repeats_some_in_another_order(self):
+        questions = label.sample([stored(n) for n in range(500)])
+        repeated = label.again(questions)
+        self.assertEqual(len(repeated), label.AGAIN_SIZE)
+        self.assertTrue(all(question in questions for question in repeated))
+        self.assertNotEqual(repeated, questions[: label.AGAIN_SIZE])
+
     def test_the_page(self):
         running, address = label.server(label.Session(self.questions, self.path))
         threading.Thread(target=running.serve_forever, daemon=True).start()
@@ -366,6 +374,87 @@ class Agree(unittest.TestCase):
         self.assertEqual(agree.by_words("Profit beats, but one loss."), "good")
         self.assertEqual(agree.by_words("LAWSUIT"), "bad")
         self.assertEqual(agree.by_words("beat loss"), "neutral")
+
+
+class Prices(unittest.TestCase):
+    def test_joins_pages(self):
+        def bar(day, open_price, close):
+            return {"t": f"2026-05-0{day}T04:00:00Z", "o": open_price, "c": close, "v": 1}
+
+        fake = FakeAlpaca(
+            {"bars": {"AAPL": [bar(1, 10, 11)]}, "next_page_token": "x"},
+            {"bars": {"AAPL": [bar(4, 11, 12)], "SPY": [bar(1, 1, 2)]}},
+        )
+        found = prices.download(client(fake), DAY, DAY)
+        self.assertEqual(found["AAPL"], {"2026-05-01": [10, 11], "2026-05-04": [11, 12]})
+        self.assertEqual(found["SPY"], {"2026-05-01": [1, 2]})
+        self.assertEqual((fake.asked[0]["adjustment"], fake.asked[1]["page_token"]), ("all", "x"))
+
+
+class Reaction(unittest.TestCase):
+    # Friday, Monday and Tuesday.
+    DAYS = [datetime.date(2026, 5, 1), datetime.date(2026, 5, 4), datetime.date(2026, 5, 5)]
+
+    def news(self, *times):
+        rows = [
+            {"id": "1", "company": "AAPL", "known_at": t, "effect": "bad", "importance": 3}
+            for t in times
+        ]
+        found = reaction.news_by_day(rows, {"1": "a lawsuit"}, self.DAYS)
+        return {part: dict(sums) for part, sums in found.items()}
+
+    def test_news_counts_for_the_next_close(self):
+        # New York is 4 hours behind UTC in May, so the market is open from 13:30 to 20:00.
+        for known_at, index, early in (
+            ("2026-05-01T13:29:59Z", 0, True),
+            ("2026-05-01T13:30:00Z", 0, False),
+            ("2026-05-01T19:59:59Z", 0, False),
+            ("2026-05-01T20:00:00Z", 1, True),
+            ("2026-05-03T12:00:00Z", 1, True),
+        ):
+            found = self.news(known_at)
+            self.assertEqual(found["all"], {(index, "AAPL"): [-3, -1]}, known_at)
+            self.assertEqual(bool(found["early"]), early, known_at)
+        self.assertEqual(self.news("2026-05-05T20:00:00Z")["all"], {})
+
+    def test_news_of_a_day_adds_up(self):
+        found = self.news("2026-05-01T14:00:00Z", "2026-05-01T15:00:00Z")
+        self.assertEqual(found["all"], {(0, "AAPL"): [-6, -2]})
+
+    def test_moves(self):
+        days = [DAY + datetime.timedelta(days=n) for n in range(8)]
+        bars = {
+            "AAPL": {d.isoformat(): [100 + n, 110 + n] for n, d in enumerate(days)},
+            "SPY": {d.isoformat(): [100, 100] for d in days},
+        }
+        same = reaction.moves(bars, days, "same")
+        self.assertNotIn((0, "AAPL"), same)
+        self.assertAlmostEqual(same[1, "AAPL"], 111 / 110 - 1)
+        self.assertAlmostEqual(reaction.moves(bars, days, "open")[0, "AAPL"], 0.1)
+        after = reaction.moves(bars, days, "after")
+        self.assertAlmostEqual(after[1, "AAPL"], 116 / 102 - 1)  # Day 2's open to day 6's close.
+        self.assertEqual(sorted(after), [(0, "AAPL"), (1, "AAPL"), (2, "AAPL")])
+        bars["SPY"] = {d.isoformat(): [100, 110] for d in days}
+        self.assertAlmostEqual(reaction.moves(bars, days, "open")[0, "AAPL"], 0)
+
+    def test_ranks(self):
+        self.assertEqual(reaction.ranks([5, 1, 5, 9]), [1.5, 0, 1.5, 3])
+
+    def test_finds_the_better_reader_and_no_other(self):
+        generator = random.Random(3)
+        news, move = {}, {}
+        for day in range(160):
+            for company in range(12):
+                truth = generator.gauss(0, 1)
+                move[day, company] = truth
+                news[day, company] = [truth + generator.gauss(0, 2), generator.gauss(0, 1)]
+        count, (model, words, difference) = reaction.compare(news, move)
+        self.assertEqual(count, 160 * 12)
+        # 1 / sqrt(5) for values, and slightly less for ranks.
+        self.assertAlmostEqual(model[0], 0.43, delta=0.05)
+        self.assertAlmostEqual(difference[0], model[0] - words[0])
+        self.assertGreater(difference[1][0], 0)
+        self.assertTrue(words[1][0] < 0 < words[1][1])
 
 
 if __name__ == "__main__":

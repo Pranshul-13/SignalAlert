@@ -1,9 +1,10 @@
 """Lets a person rate a sample of the articles, to measure a model against.
 
-Usage: python3 -m news_reader.label [--terminal]
+Usage: python3 -m news_reader.label [--again] [--terminal]
 
-It opens a page in the browser, served by this program to this computer only. It never shows what a model said, because that would influence the person. Every answer is saved at
-once in data/news/labels.jsonl, so it can be continued later.
+It opens a page in the browser, served by this program to this computer only. It never shows what a
+model said, because that would influence the person. Every answer is saved at once in
+data/news/labels.jsonl, so it can be continued later.
 """
 
 import argparse
@@ -18,6 +19,7 @@ from pathlib import Path
 from news_reader import alpaca, rating
 
 SAMPLE_SIZE = 120
+AGAIN_SIZE = 40
 ANSWERS = {"n": ("neutral", 1)} | {
     letter + str(importance): (effect, importance)
     for letter, effect in (("g", "good"), ("b", "bad"))
@@ -34,6 +36,16 @@ def sample(articles, size=SAMPLE_SIZE):
         return hashlib.sha256(f"label {question[0]['id']} {question[1]}".encode()).hexdigest()
 
     return sorted(questions, key=key)[:size]
+
+
+def again(questions):
+    """Some of the questions in another order. A person's agreement with their own earlier answers
+    shows how much agreement a model can reach at best."""
+
+    def key(question):
+        return hashlib.sha256(f"again {question[0]['id']} {question[1]}".encode()).hexdigest()
+
+    return sorted(questions, key=key)[:AGAIN_SIZE]
 
 
 class Session:
@@ -225,12 +237,16 @@ talk('state');
 def main():
     parser = argparse.ArgumentParser(description="Rate a sample of the news yourself.")
     parser.add_argument("--data", type=Path, default=Path("data/news"))
+    parser.add_argument("--again", action="store_true", help="repeat 40, to see if you agree")
     parser.add_argument("--terminal", action="store_true", help="ask here, not in the browser")
     options = parser.parse_args()
     questions = sample(alpaca.load(options.data / "articles.jsonl"))
+    file = "labels.jsonl"
+    if options.again:
+        questions, file = again(questions), "labels_again.jsonl"
     if not questions:
         raise SystemExit("There are no articles. Run news_reader.alpaca first.")
-    session = Session(questions, options.data / "labels.jsonl")
+    session = Session(questions, options.data / file)
     try:
         if options.terminal:
             # The Windows console may not have every character of an article.
