@@ -2,7 +2,7 @@
 
 Companies announce results in a press release, days or weeks before the full quarterly report. A language model can read figures from the release on the same day. This part measures how often it reads them correctly.
 
-**Status:** the test set, the scoring and a rule-based reader work on real filings. No language model has been measured yet.
+**Status:** the test set, the scoring and a rule-based reader work on real filings. A first language model, Amazon Nova 2 Lite, has read the development companies. No model has been scored on the held-out companies yet.
 
 ## Results so far
 
@@ -11,6 +11,12 @@ The test set has 270 real releases of 30 companies, filed from October 2024 to D
 | Reader | Development, 10 companies | Held out, 20 companies | 95% interval, held out |
 | --- | ---: | ---: | --- |
 | Fixed rules, no language model | 77.6% | **70.5%** | 68% to 73% |
+| Amazon Nova 2 Lite, first prompt | 93.1% | not scored yet | |
+| Amazon Nova 2 Lite, second prompt | 93.5% | not scored yet | |
+
+On the altered copies of the development releases, Nova 2 Lite read 90.1% correctly with the first prompt and 91.2% with the second. It never reported an original figure, so it reads instead of remembering. Each run read 90 releases and their altered copies, and cost about $0.73.
+
+The second prompt names the mistakes of the first run. Shareholders' equity rose from 85% to 94%, and net income fell from 99% to 95%. Operating cash flow stayed at 67%: when a table prints the quarter before the year to date, the model still takes the first column. The overall difference of two figures is too small to call an improvement.
 
 The rules were written by looking at the development companies only, and scored once on the others. By figure, on held-out companies: total assets 87%, diluted earnings per share 80%, cash 74%, shareholders' equity 68%, net income 66%, operating cash flow 66%, revenue 58%.
 
@@ -59,7 +65,15 @@ The 95% interval is Wilson's. It treats answers as independent, although figures
 
 Models will run through **Amazon Bedrock**, which offers models of several companies behind one interface. Comparing their accuracy and cost on the same releases is the goal. Each provider sits behind a small interface, so Azure or a model on the user's own computer can be added.
 
-Keys stay on the user's computer and are never part of this repository. Answers are saved, so scoring again costs nothing.
+The model copies each number as printed, with its unit and a quote. The program does the arithmetic, because models make mistakes with zeros. A figure that it can't use, such as one with an unknown unit, counts as missing, and the rest of the reply still counts. The prompt is in `filing_reader/prompt.py`.
+
+Three things protect the budget:
+
+- `--dry-run` shows the expected cost without asking a model.
+- `--max-cost` stops a run before it costs more, 5 dollars unless changed. It counts requests that are still under way.
+- Every reply is saved in `data/filings/replies`, so the same question is never paid for twice.
+
+Keys stay on the user's computer. The program leaves them to Amazon's library, and never reads, prints or saves them itself.
 
 ## Run it
 
@@ -70,3 +84,45 @@ python3 -m filing_reader.score out/baseline.jsonl
 ```
 
 The SEC asks automated tools for a contact address, which is sent only to the SEC. The releases belong to the companies, so they stay in `data/`, which git ignores. Add `--split test` to the last command only for a final result.
+
+## Run a model on Windows
+
+Everything runs in PowerShell, in the folder of this repository. It needs Python 3.9 or later and an AWS account with access to Bedrock.
+
+**1. Install Amazon's library.**
+
+```powershell
+python -m pip install --upgrade boto3
+```
+
+**2. Build the test set.** This takes several minutes. Use your own email address.
+
+```powershell
+python -m filing_reader.build --contact you@example.com
+```
+
+**3. Make a key.** In the AWS console, switch to the region N. Virginia (us-east-1) and open Amazon Bedrock, then **API keys**, then **Short-term API keys**, then **Generate**. It works for at most 12 hours.
+
+**4. Give the key to this window only.** The command asks for it, so it does not end up in the command history. Closing the window forgets it.
+
+```powershell
+$key = Read-Host "Bedrock key" -AsSecureString
+$env:AWS_BEARER_TOKEN_BEDROCK = [Net.NetworkCredential]::new("", $key).Password
+```
+
+**5. Try 2 releases.** Copy the model's ID from the Bedrock model catalog, and its two prices from the Bedrock price list. The prices here are only examples.
+
+```powershell
+python -m filing_reader.read --model MODEL_ID --input-price 0.25 --output-price 1.25 --limit 2 --max-cost 0.50 --out out/try.jsonl
+```
+
+If the model doesn't support JSON schemas, such as Amazon Nova 2 Lite, add `--no-schema`. Accounts made with the new AWS sign-up have one fixed region. If it is Ohio, make the key there and add `--region us-east-2`.
+
+**6. Read all development companies, and score the answers.**
+
+```powershell
+python -m filing_reader.read --model MODEL_ID --input-price 0.25 --output-price 1.25 --max-cost 3 --out out/model-dev.jsonl
+python -m filing_reader.score out/model-dev.jsonl
+```
+
+Only when the prompt and the models are final, do the same once with `--split test`.
