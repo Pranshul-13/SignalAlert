@@ -57,22 +57,33 @@ class Budget:
             self.spent += cost
 
 
-def input_tokens(message):
+def input_tokens(message, task=prompt):
     """A cautious estimate."""
-    return round((len(prompt.SYSTEM) + len(message)) / CHARACTERS_PER_TOKEN)
+    return round((len(task.SYSTEM) + len(message)) / CHARACTERS_PER_TOKEN)
 
 
 class Asker:
-    """Asks a model, unless the reply to the same question is saved already."""
+    """Asks a model, unless the reply to the same question is saved already.
 
-    def __init__(self, provider, budget, directory):
+    The task is a module with the SYSTEM prompt and the SCHEMA of the reply.
+    """
+
+    def __init__(self, provider, budget, directory, task=prompt, max_tokens=MAX_OUTPUT_TOKENS):
+        self.task = task
+        self.max_tokens = max_tokens
         self.provider = provider
         self.budget = budget
         model = re.sub(r"[^\w.-]", "_", provider.settings()["model"])
         self.directory = directory / model
 
     def path(self, message):
-        question = [self.provider.settings(), prompt.SYSTEM, prompt.SCHEMA, message, MAX_OUTPUT_TOKENS]
+        question = [
+            self.provider.settings(),
+            self.task.SYSTEM,
+            self.task.SCHEMA,
+            message,
+            self.max_tokens,
+        ]
         digest = hashlib.sha256(json.dumps(question, sort_keys=True).encode()).hexdigest()
         return self.directory / f"{digest[:32]}.json"
 
@@ -81,11 +92,13 @@ class Asker:
         path = self.path(message)
         if path.exists():
             return json.loads(path.read_text(encoding="utf-8")), False
-        most = self.budget.cost(input_tokens(message), MAX_OUTPUT_TOKENS)
+        most = self.budget.cost(input_tokens(message, self.task), self.max_tokens)
         self.budget.reserve(most)
         cost = 0.0
         try:
-            reply = self.provider.ask(prompt.SYSTEM, message, prompt.SCHEMA, MAX_OUTPUT_TOKENS)
+            reply = self.provider.ask(
+                self.task.SYSTEM, message, self.task.SCHEMA, self.max_tokens
+            )
             cost = self.budget.cost(reply["input_tokens"], reply["output_tokens"])
         finally:
             self.budget.settle(most, cost)

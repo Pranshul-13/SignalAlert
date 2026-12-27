@@ -13,7 +13,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from news_reader import alpaca  # noqa: E402
+from filing_reader import read  # noqa: E402
+from news_reader import agree, alpaca, label, rate, rating  # noqa: E402
 
 
 def article(number=1, symbols=("AAPL",), created="2026-05-01T10:00:00Z", updated=None, **more):
@@ -113,6 +114,156 @@ class Rows(unittest.TestCase):
             rows = [alpaca.row(article(headline="“q”\u2028"))]
             alpaca.save(path, rows)
             self.assertEqual(alpaca.load(path), rows)
+
+
+def stored(number=1, companies=("AAPL",), **more):
+    texts = {"headline": "Apple wins a big order", "summary": "", "content": "It is  worth a lot."}
+    known = {"known_at": "2026-05-01T10:00:00Z"}
+    return {"id": str(number), "companies": list(companies)} | known | texts | more
+
+
+def rated(effect="good", importance=2, quote="wins a big order"):
+    return json.dumps({"quote": quote, "effect": effect, "importance": importance})
+
+
+class FakeModel:
+    def __init__(self, text, error_at=None):
+        self.text = text
+        self.error_at = error_at
+        self.asked = []
+
+    def settings(self):
+        return {"model": "fake:1"}
+
+    def ask(self, system, message, schema, max_tokens):
+        self.asked.append((system, message, schema, max_tokens))
+        if len(self.asked) == self.error_at:
+            raise RuntimeError("expired key")
+        return {"text": self.text, "stopped": "end", "input_tokens": 100, "output_tokens": 10}
+
+
+class Rating(unittest.TestCase):
+    def test_reads_a_reply(self):
+        found = rating.parse("Sure:\n```json\n" + rated("Bad", 3) + "\n```")
+        self.assertEqual((found["effect"], found["importance"]), ("bad", 3))
+
+    def test_neutral_news_is_never_important(self):
+        self.assertEqual(rating.parse(rated("neutral", 3))["importance"], 1)
+
+    def test_rejects_anything_else(self):
+        importances = (0, 4, True, "2", None)
+        for text in (
+            "", "good", "}{", "{}", "[1]", rated("great"), *(rated("good", i) for i in importances)
+        ):  # fmt: skip
+            with self.assertRaises(ValueError, msg=text):
+                rating.parse(text)
+
+    def test_person_and_model_get_the_same_definitions(self):
+        self.assertIn(rating.DEFINITIONS, rating.SYSTEM)
+        shown = []
+        label.label([(stored(), "AAPL")], Path("/nonexistent/x"), lambda _: "q", shown.append)
+        self.assertIn(rating.DEFINITIONS, shown)
+        self.assertTrue(any(rating.text(stored()) in part for part in shown))
+
+    def test_every_company_has_a_name(self):
+        self.assertEqual(set(rating.NAMES), set(alpaca.COMPANIES))
+
+
+class Rate(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.directory = Path(folder.name)
+
+    def asker(self, model, limit=100):
+        return read.Asker(model, read.Budget(1, 1, limit), self.directory, rating, 400)
+
+    def test_rates_each_company_and_checks_the_quote(self):
+        model = FakeModel(rated(quote="Wins a BIG\norder"))
+        asked = rate.questions([stored(1, ("AAPL", "MSFT")), stored(2, headline="Other")])
+        rows, counts = rate.rate_all(self.asker(model), asked, 2)
+        self.assertEqual([(r["id"], r["company"]) for r in rows],
+                         [("1", "AAPL"), ("1", "MSFT"), ("2", "AAPL")])  # fmt: skip
+        self.assertEqual([r["quote_found"] for r in rows], [True, True, False])
+        self.assertEqual(counts["rated"], 3)
+        self.assertNotIn("quote", rows[0])  # Ratings hold no words of a licensed article.
+        self.assertEqual({a[0] for a in model.asked}, {rating.SYSTEM})
+        self.assertEqual({a[3] for a in model.asked}, {400})
+
+    def test_never_pays_twice(self):
+        model = FakeModel(rated())
+        for _ in range(2):
+            rows, _ = rate.rate_all(self.asker(model), rate.questions([stored()]), 1)
+        self.assertEqual((len(model.asked), len(rows)), (1, 1))
+
+    def test_stops_at_the_limit(self):
+        model = FakeModel(rated())
+        asked = rate.questions([stored(n, content=str(n)) for n in range(50)])
+        asker = self.asker(model, 0.002)
+        _, counts = rate.rate_all(asker, asked, 1)
+        self.assertGreater(counts["not asked"], 0)
+        self.assertLessEqual(asker.budget.spent, 0.002)
+
+    def test_an_error_stops_the_rest(self):
+        model = FakeModel(rated(), error_at=2)
+        asked = rate.questions([stored(n, content=str(n)) for n in range(200)])
+        with self.assertRaisesRegex(RuntimeError, "expired key"):
+            rate.rate_all(self.asker(model), asked, 1)
+        self.assertLess(len(model.asked), 5)
+
+    def test_an_unusable_reply_is_counted_and_left_out(self):
+        rows, counts = rate.rate_all(self.asker(FakeModel("no")), rate.questions([stored()]), 1)
+        self.assertEqual((rows, counts["not usable"]), ([], 1))
+
+
+class Label(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "labels.jsonl"
+        self.questions = [(stored(n), "AAPL") for n in range(3)]
+
+    def run_with(self, *answers):
+        answers = list(answers)
+        return label.label(self.questions, self.path, lambda _: answers.pop(0), lambda _: None)
+
+    def effects(self):
+        return [(r["id"], r["effect"], r["importance"]) for r in alpaca.load(self.path)]
+
+    def test_continues_where_it_stopped(self):
+        self.assertFalse(self.run_with("G2", "q"))
+        self.assertTrue(self.run_with("n", "b3"))
+        self.assertEqual(self.effects(), [("0", "good", 2), ("1", "neutral", 1), ("2", "bad", 3)])
+
+    def test_undo_and_mistyped_answers(self):
+        self.assertTrue(self.run_with("u", "g", "g4", "?", "g1", "u", "b1", "n", "n"))
+        self.assertEqual(self.effects()[0], ("0", "bad", 1))
+
+    def test_the_sample_does_not_depend_on_the_order(self):
+        articles = [stored(n) for n in range(500)]
+        first = label.sample(articles)
+        self.assertEqual(len(first), label.SAMPLE_SIZE)
+        self.assertEqual(first, label.sample(articles[::-1]))
+        # New articles must not replace all of the sample.
+        more = label.sample(articles + [stored(n) for n in range(500, 550)])
+        self.assertGreater(sum(q in first for q in more), 90)
+
+
+class Agree(unittest.TestCase):
+    def test_kappa(self):
+        same = [("good", "good"), ("bad", "bad")]
+        self.assertEqual(agree.kappa(same), 1)
+        self.assertEqual(agree.kappa([("good", "good")]), 1)
+        self.assertEqual(agree.kappa([("good", "good"), ("bad", "good")]), 0)
+        self.assertEqual(agree.kappa([("good", "bad"), ("bad", "good")]), -1)
+        # 7 of 10 agree, and chance alone gives 0.5 * 0.6 + 0.5 * 0.4 = 0.5.
+        pairs = [("good", "good")] * 4 + [("good", "bad")] + [("bad", "good")] * 2
+        self.assertAlmostEqual(agree.kappa(pairs + [("bad", "bad")] * 3), 0.4)
+
+    def test_counting_words(self):
+        self.assertEqual(agree.by_words("Profit beats, but one loss."), "good")
+        self.assertEqual(agree.by_words("LAWSUIT"), "bad")
+        self.assertEqual(agree.by_words("beat loss"), "neutral")
 
 
 if __name__ == "__main__":
