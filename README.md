@@ -2,7 +2,7 @@
 
 A stock research engine in C++20. It ranks stocks and backtests the ranking using only what was known on each simulated day.
 
-> **Status: early development.** It can rank stocks on 18 factors, backtest the ranking, compare it with a benchmark and test many settings in parallel, and a separate Python version checks every trade. Real prices and company financials can be imported, and were checked against SEC filings. There are no meaningful results on real stocks yet, because the free data sample holds only companies that survived. A language model reads figures from earnings releases with 94.4% accuracy on held-out companies, and rates news, which is shown beside the ranking. The daily report is in progress.
+> **Status: early development.** It can rank stocks on 18 factors, backtest the ranking, compare it with a benchmark and test many settings in parallel, and a separate Python version checks every trade. Real prices and company financials can be imported, and were checked against SEC filings. There are no meaningful results on real stocks yet, because the free data sample holds only companies that survived. A language model reads figures from earnings releases with 94.4% accuracy on held-out companies, and rates news, which is shown beside the ranking. One command updates a daily report of the ranking with the news beside it.
 
 ## Build and run
 
