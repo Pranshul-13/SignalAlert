@@ -107,8 +107,11 @@ def headline_list(news):
     return f"<ul>{items}</ul>" if items else ""
 
 
-def page(ranked, last_day, news, until):
-    """The whole page as HTML. It loads nothing from the internet."""
+def page(ranked, last_day, news, until, unrated=0):
+    """The whole page as HTML. It loads nothing from the internet.
+
+    `unrated` is the number of recent articles that have no rating, which the page then says.
+    """
     rows = "".join(
         f"""<tr><td class="place">{place}</td>
 <td class="company"><b>{html.escape(rating.NAMES[row["ticker"]])}</b> {row["ticker"]}</td>
@@ -122,8 +125,14 @@ def page(ranked, last_day, news, until):
     left_out = (
         f"<p>Not ranked, because figures are missing: {', '.join(missing)}.</p>" if missing else ""
     )
+    gap = (
+        f"<p><b>{unrated:,} recent articles are not rated yet</b> and are not counted.</p>"
+        if unrated
+        else ""
+    )
     return (
         TEMPLATE.replace("COMPANIES", str(len(ranked)))
+        .replace("UNRATED", gap)
         .replace("PRICE_DAY", last_day)
         .replace("NEWS_LENGTH", str(DAYS_OF_NEWS))
         .replace("NEWS_DAY", until.strftime("%Y-%m-%d"))
@@ -172,6 +181,7 @@ PRICE_DAY. News covers the NEWS_LENGTH days up to NEWS_DAY, rated by a language 
 50 is balanced, and higher is better.</p>
 <p><b>The news does not change the score.</b> In our test, it did not predict the next 5 days'
 returns. This is a student project and not investment advice.</p>
+UNRATED
 <table><thead><tr><th></th><th>Company</th><th>Score</th><th>Business</th><th>Trend</th>
 <th>Value</th><th>Safety</th><th>News</th></tr></thead><tbody>ROWS</tbody></table>
 LEFT_OUT
