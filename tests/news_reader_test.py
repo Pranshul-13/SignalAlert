@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Tests the news reader on made-up articles. Needs no network and no key."""
 
+import contextlib
 import datetime
 import io
 import json
 import random
+import subprocess
 import sys
 import tempfile
 import threading
@@ -20,6 +22,7 @@ from filing_reader import read  # noqa: E402
 from news_reader import (  # noqa: E402
     agree,
     alpaca,
+    daily,
     label,
     prices,
     rate,
@@ -531,6 +534,127 @@ class Report(unittest.TestCase):
         news["AAPL"]["shown"][0]["headline"] = "COMPANIES and LEFT_OUT"
         text = report.page(ranked, last_day, news, self.UNTIL)
         self.assertIn("COMPANIES and LEFT_OUT", text)
+
+
+class FakeSource:
+    def __init__(self, *articles):
+        self.found = list(articles)
+        self.asked = []
+
+    def articles(self, start, end):
+        self.asked.append((start, end))
+        return self.found
+
+
+class FakeRater:
+    """Calls every article good."""
+
+    def __init__(self):
+        self.messages = []
+
+    def settings(self):
+        return {"model": "made-up"}
+
+    def ask(self, system, message, schema, max_tokens):
+        self.messages.append(message)
+        count = message.count("Article ")
+        ratings = [
+            {"article": n, "quote": "h", "effect": "good", "importance": 2}
+            for n in range(1, count + 1)
+        ]
+        text = json.dumps({"ratings": ratings})
+        return {"text": text, "stopped": "end_turn", "input_tokens": 1, "output_tokens": 1}
+
+
+class FakePrograms:
+    """Stands in for the download of the tables and for the engine."""
+
+    def __init__(self, fail_download=False):
+        self.fail_download = fail_download
+
+    def __call__(self, command, check, stdout=None):
+        if command[1].endswith("fetch_sharadar.py"):
+            (Path(command[2]) / "stocks.csv").write_text("new", "utf-8")
+            if self.fail_download:
+                raise subprocess.CalledProcessError(1, command)
+            return
+        rank = Path(command[-1])
+        (rank / "market").mkdir(parents=True, exist_ok=True)
+        (rank / "market" / "tickers.csv").write_text(
+            "security_id,ticker,to\n1,AAPL,\n", "utf-8"
+        )
+        (rank / "market" / "calendar.csv").write_text("date\n2026-05-01\n", "utf-8")
+        (rank / "ranking.csv").write_text(
+            "security_id,score," + ",".join(report.GROUPS) + "\n1,60,1,2,3,4\n", "utf-8"
+        )
+
+
+NOW = datetime.datetime(2026, 5, 2, 12, tzinfo=datetime.timezone.utc)
+
+
+class Daily(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.options = daily.arguments(["--engine", "signalforge"])
+        self.model = FakeRater()
+
+    def update(self, source, programs=None, options=None):
+        with contextlib.redirect_stdout(io.StringIO()):
+            daily.update(
+                options or self.options,
+                self.root,
+                source,
+                lambda _: self.model,
+                programs or FakePrograms(),
+                NOW,
+            )
+        return (self.root / "out" / "report.html").read_text("utf-8")
+
+    def test_asks_only_about_recent_articles_without_a_rating(self):
+        study = self.root / "data" / "news" / "ratings.jsonl"
+        row = {"id": "1", "company": "AAPL", "known_at": "2026-05-01T10:00:00Z"}
+        alpaca.save(study, [row | {"effect": "bad", "importance": 1, "quote_found": True}])
+        source = FakeSource(
+            article(1), article(2), article(3, created="2026-03-01T10:00:00Z")
+        )
+        self.update(source)
+        self.assertEqual(len(self.model.messages), 1)
+        self.assertEqual(self.model.messages[0].count("Article "), 1)
+        self.update(source)
+        self.assertEqual(len(self.model.messages), 1)  # Nothing is paid for twice.
+        self.assertEqual(len(alpaca.load(study)), 1)  # The study's ratings stay as they were.
+
+    def test_asks_for_the_days_of_the_page_and_then_only_the_last_ones(self):
+        source = FakeSource(article(1))
+        self.update(source)
+        self.update(source)
+        self.assertEqual(source.asked[0], (datetime.date(2026, 4, 17), NOW.date()))
+        self.assertEqual(source.asked[1], (datetime.date(2026, 4, 28), NOW.date()))
+
+    def test_keeps_the_first_record_of_a_day(self):
+        self.update(FakeSource(article(1)))
+        kept = self.root / "out" / "history" / "2026-05-01" / "report.html"
+        first = kept.read_text("utf-8")
+        page = self.update(FakeSource(article(1), article(2)))
+        self.assertNotEqual(page, first)
+        self.assertEqual(kept.read_text("utf-8"), first)
+
+    def test_without_rating_says_so_and_records_nothing(self):
+        options = daily.arguments(["--engine", "signalforge", "--no-rating"])
+        page = self.update(FakeSource(article(1)), options=options)
+        self.assertIn("1 recent articles are not rated yet", page)
+        self.assertEqual(self.model.messages, [])
+        self.assertFalse((self.root / "out" / "history").exists())
+
+    def test_a_failed_download_keeps_the_old_tables(self):
+        old = self.root / "data" / "sharadar" / "stocks.csv"
+        old.parent.mkdir(parents=True)
+        old.write_text("old", "utf-8")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.update(FakeSource(article(1)), FakePrograms(fail_download=True))
+        self.assertEqual(old.read_text("utf-8"), "old")
 
 
 if __name__ == "__main__":

@@ -67,6 +67,40 @@ jobs:
           ./build/benchmark/benchmarks/signalforge_benchmarks
           --benchmark_repetitions=3 --benchmark_report_aggregates_only=true
 
+  # The daily report runs on Windows. The program is built here and then run there.
+  windows-build:
+    name: windows program
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-mingw-w64-x86-64-posix
+      - run: >
+          cmake -S . -B build/windows -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix
+          -DCMAKE_EXE_LINKER_FLAGS=-static -DSIGNALFORGE_BUILD_TESTS=OFF -DSIGNALFORGE_WERROR=ON
+      - run: cmake --build build/windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signalforge-windows
+          path: build/windows/signalforge.exe
+
+  windows-test:
+    name: windows run
+    needs: windows-build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: signalforge-windows
+          path: engine
+      - run: python tests/news_reader_test.py
+      - run: engine/signalforge.exe generate --out out/market --securities 40 --days 750
+      - run: python tests/sharadar_round_trip.py write out/market out/tables
+      - run: engine/signalforge.exe rank --from out/tables --out out/rank
+
   format:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

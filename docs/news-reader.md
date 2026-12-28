@@ -52,4 +52,22 @@ python3 -m news_reader.reaction    # Compare the ratings with the market.
 python3 -m news_reader.report --rank out/rank   # Write out/report.html: the ranking with its news.
 ```
 
+## The daily report
+
+One command does the steps above that the report needs: it downloads the Sharadar tables and the
+recent news, rates what has no rating yet, ranks, and writes `out/report.html`.
+
+```bash
+python3 -m news_reader.daily              # Needs the Alpaca and Bedrock keys in the environment.
+python3 -m news_reader.daily --no-rating  # Needs only the Alpaca keys, and costs nothing.
+```
+
+- It needs the `signalforge` program in `engine/` or `build/release/`, or `--engine PATH`. On
+  Windows that is `signalforge.exe`, which the CI job `windows program` builds.
+- Only articles from the 14 days on the page are rated, and `--max-cost` (1 dollar) limits a run.
+- News and ratings go to `data/daily`, so `data/news` and the results above stay as they are.
+- The first ranking of each day of prices is kept in `out/history` and not overwritten. It is a
+  record to compare with what happened later. It is a file on your computer, so it proves nothing
+  to anyone else.
+
 New AWS accounts may send 20 requests a minute, so 20 articles share a request. The whole run took about half an hour.

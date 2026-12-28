@@ -49,6 +49,7 @@ python3 tests/filing_reader_test.py
 # News reader: its results and all commands are in docs/news-reader.md
 python3 -m news_reader.reaction   # Needs data/news, which the user downloads with their own keys.
 python3 tests/news_reader_test.py
+python3 -m news_reader.daily --no-rating   # Updates the report. Downloads Sharadar and Alpaca data.
 
 # Format, as CI checks it
 git ls-files '*.cpp' '*.hpp' | xargs clang-format-18 -i
