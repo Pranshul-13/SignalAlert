@@ -96,6 +96,8 @@ jobs:
         with:
           name: signalforge-windows
           path: engine
+      # Windows has no time zone database, which the market test (reaction.py) needs.
+      - run: python -m pip install tzdata
       - run: python tests/news_reader_test.py
       - run: engine/signalforge.exe generate --out out/market --securities 40 --days 750
       - run: python tests/sharadar_round_trip.py write out/market out/tables
