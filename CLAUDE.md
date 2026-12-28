@@ -79,6 +79,9 @@ CSV files -> reference/backtest.py repeats the run and compares
 - **`filing_reader/`** is a Python package beside the engine. It measures how well a program reads earnings releases. `docs/filing-reader.md` explains the test set and every number. `read.py` asks a model through a provider with `settings()` and `ask()`. `bedrock.py` is the only file that needs boto3.
 - **`news_reader/`** rates news with a model and compares the ratings with a person and with market moves. It reuses the runner and the provider of the filing reader.
 
+- **`exchange/`** (`include/signalforge/exchange`, `src/exchange`) is a limit order book server, apart
+  from the ranking engine. `docs/exchange.md` explains it and its measurements. Linux only.
+
 ## Rules that keep results honest
 
 - Never ask for, print or store a cloud key. The user runs paid models on their own computer.

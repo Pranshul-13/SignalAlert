@@ -46,7 +46,7 @@
       "name": "thread",
       "configurePreset": "thread",
       "output": {"outputOnFailure": true},
-      "filter": {"include": {"name": "^(ParallelFor|FactorTable|Sweep|RealityCheck|sweep)\\."}}
+      "filter": {"include": {"name": "^(ParallelFor|FactorTable|Sweep|RealityCheck|sweep|SpscRing|exchange)\\."}}
     }
   ]
 }

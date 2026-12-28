@@ -12,3 +12,8 @@ FetchContent_MakeAvailable(benchmark)
 add_executable(signalforge_benchmarks engine_benchmark.cpp)
 target_link_libraries(signalforge_benchmarks PRIVATE signalforge_core signalforge_warnings
                                                      benchmark::benchmark_main)
+
+if(TARGET signalforge_exchange)
+  target_sources(signalforge_benchmarks PRIVATE exchange_benchmark.cpp)
+  target_link_libraries(signalforge_benchmarks PRIVATE signalforge_exchange)
+endif()
