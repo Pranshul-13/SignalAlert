@@ -179,7 +179,7 @@ Each milestone must pass its check before the next one starts.
 | ☑ | **4. Factors and ranking** | One command produces the full evaluation |
 | ☑ | **5. Performance:** benchmarks and parallel parameter sweeps | Someone else can reproduce the synthetic results |
 | ☑ | **6. Filing reader** | Accuracy is reported on filings held out from prompt tuning |
-| ☐ | **7. Daily report:** the ranking of real companies with their news beside it | One command updates it with the newest prices and news |
+| ☑ | **7. Daily report:** the ranking of real companies with their news beside it | One command updates it with the newest prices and news |
 
 ## Tools
 
