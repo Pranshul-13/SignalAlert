@@ -130,7 +130,7 @@ flowchart LR
     D --> E[Backtester]
     D --> F[Daily report]
     G[Company filings] --> H[LLM filing reader]
-    H --> F
+    H --> I[Accuracy report]
 ```
 
 **Point-in-time store.** Each record keeps the period it describes and the time it became known. All reads go through `as_of(cutoff)`, which returns nothing that became known later.
@@ -145,7 +145,7 @@ flowchart LR
 4. Rank stocks using data known by the evening cutoff.
 5. Queue orders for the next open.
 
-**Filing reader.** A language model extracts seven figures from earnings releases, and its accuracy is measured against the company's later quarterly filing. The test set has 270 real releases of 30 companies. On the 20 companies held out from all tuning, Amazon Nova 2 Lite reads 94.4% of 996 figures correctly. A reader with fixed rules and no model reaches 70.5%. On copies with changed figures it does equally well, so it reads instead of remembering. Its output will appear in the report but never change the score. [docs/filing-reader.md](docs/filing-reader.md) explains the measurements.
+**Filing reader.** A language model extracts seven figures from earnings releases, and its accuracy is measured against the company's later quarterly filing. The test set has 270 real releases of 30 companies. On the 20 companies held out from all tuning, Amazon Nova 2 Lite reads 94.4% of 996 figures correctly. A reader with fixed rules and no model reaches 70.5%. On copies with changed figures it does equally well, so it reads instead of remembering. It is measured on its own and is not part of the daily report. [docs/filing-reader.md](docs/filing-reader.md) explains the measurements.
 
 **News reader.** The same model rates news about 30 companies as good, bad or neutral. Its 10,839 ratings were compared with a person and with the market, by rules fixed before any price was seen. They fit the moves of the same day a little (rank correlation 0.045) and those of the next 5 days not at all. So news is shown beside a stock's score and never changes it. `docs/news-reader.md` has the results.
 
@@ -183,7 +183,7 @@ Each milestone must pass its check before the next one starts.
 
 ## Tools
 
-C++20, CMake, GoogleTest and Google Benchmark are in use. DuckDB may follow. Python is used only for the reference backtester and experiments. The target environment is Ubuntu, including WSL2.
+C++20, CMake, GoogleTest and Google Benchmark are in use. DuckDB may follow. Python is used for the reference backtester, the filing and news readers, the daily command and data tools. The target environment is Ubuntu, including WSL2.
 
 ## Data
 
