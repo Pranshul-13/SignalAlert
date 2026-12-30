@@ -68,6 +68,6 @@ python3 -m news_reader.daily --no-rating  # Needs only the Alpaca keys, and cost
 - News and ratings go to `data/daily`, so `data/news` and the results above stay as they are.
 - The first ranking of each day of prices is kept in `out/history` and not overwritten. It is a
   record to compare with what happened later. It is a file on your computer, so it proves nothing
-  to anyone else.
+  to anyone else. [track-record.md](track-record.md) explains the command that compares it.
 
 New AWS accounts may send 20 requests a minute, so 20 articles share a request. The whole run took about half an hour.

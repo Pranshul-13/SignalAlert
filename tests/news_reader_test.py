@@ -29,6 +29,7 @@ from news_reader import (  # noqa: E402
     rating,
     reaction,
     report,
+    track,
 )
 
 
@@ -655,6 +656,137 @@ class Daily(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.update(FakeSource(article(1)), FakePrograms(fail_download=True))
         self.assertEqual(old.read_text("utf-8"), "old")
+
+
+class Track(unittest.TestCase):
+    # Friday, then a week without a holiday. New York is 4 hours behind UTC in May.
+    DAYS = ["2026-05-01", "2026-05-04", "2026-05-05", "2026-05-06", "2026-05-07", "2026-05-08"]
+
+    @staticmethod
+    def record(prices_until, recorded_at, scores=None):
+        return track.Record(prices_until, alpaca.moment(recorded_at), scores or {"1": 50.0})
+
+    def market(self, bars, actions=None):
+        return track.Market(self.DAYS, bars, actions or {})
+
+    def test_counts_from_the_first_open_after_it_was_saved(self):
+        for recorded_at, start in (
+            ("2026-05-01T21:00:00Z", 1),
+            ("2026-05-04T13:29:59Z", 1),
+            ("2026-05-04T13:30:00Z", 2),  # Saved at the open, so that price can't count.
+            ("2026-05-05T20:00:00Z", 3),
+            ("2026-05-08T21:00:00Z", 6),
+        ):
+            record = self.record("2026-05-01", recorded_at)
+            self.assertEqual(track.starts([record], self.DAYS), [(record, start)], recorded_at)
+
+    def test_only_the_last_record_before_an_open_counts(self):
+        first = self.record("2026-04-30", "2026-05-02T12:00:00Z")
+        second = self.record("2026-05-01", "2026-05-03T12:00:00Z")
+        days = ["2026-04-30", *self.DAYS]
+        self.assertEqual(track.starts([first, second], days), [(second, 2)])
+
+    def test_rejects_records_that_do_not_fit_the_calendar(self):
+        with self.assertRaisesRegex(ValueError, "don't cover"):
+            track.starts([self.record("2026-04-30", "2026-05-01T00:00:00Z")], self.DAYS)
+        with self.assertRaisesRegex(ValueError, "before that day"):
+            track.starts([self.record("2026-05-05", "2026-05-04T12:00:00Z")], self.DAYS)
+
+    def returned(self, bars, *actions, first="2026-05-04", last="2026-05-06"):
+        market = self.market({"1": bars}, {"1": list(actions)})
+        return track.return_after(market, "1", first, last)
+
+    def test_the_return_runs_from_open_to_close(self):
+        bars = {day: (100.0 + n, 200.0 + n) for n, day in enumerate(self.DAYS)}
+        self.assertAlmostEqual(self.returned(bars), 203 / 101 - 1)
+        self.assertAlmostEqual(self.returned(bars, last="2026-05-04"), 201 / 101 - 1)
+
+    def test_the_return_includes_corporate_actions(self):
+        bars = {"2026-05-04": (100.0, 100.0), "2026-05-06": (50.0, 55.0)}
+        split = ("2026-05-05", "split", 2.0)
+        self.assertAlmostEqual(self.returned(bars, split), 0.10)
+        # The dividend comes after the split, so it is paid on two shares.
+        self.assertAlmostEqual(
+            self.returned(bars, split, ("2026-05-06", "cash_dividend", 1.0)), 0.12
+        )
+        # The price of the first open is already without that day's split or dividend.
+        self.assertAlmostEqual(self.returned(bars, ("2026-05-04", "split", 2.0)), -0.45)
+        self.assertAlmostEqual(self.returned(bars, ("2026-05-07", "split", 2.0)), -0.45)
+
+    def test_a_delisting_counts(self):
+        bars = {"2026-05-01": (100.0, 100.0), "2026-05-04": (100.0, 100.0)}
+        self.assertEqual(self.returned(bars, ("2026-05-05", "bankruptcy", 0.0)), -1)
+        merger = ("2026-05-05", "cash_merger", 130.0)
+        self.assertAlmostEqual(self.returned(bars, merger), 0.3)
+        del bars["2026-05-04"]  # It never traded again, so it starts at its last close.
+        self.assertAlmostEqual(self.returned(bars, merger), 0.3)
+
+    def test_a_company_without_prices_is_not_dropped_silently(self):
+        for bars in ({}, {"1": {"2026-05-06": (1.0, 1.0)}}):
+            with self.assertRaisesRegex(ValueError, "no prices"):
+                track.return_after(self.market(bars), "1", "2026-05-04", "2026-05-05")
+
+    def test_rank_correlation(self):
+        self.assertAlmostEqual(track.rank_correlation([1, 2, 3], [1, 10, 100]), 1)
+        self.assertAlmostEqual(track.rank_correlation([1, 2, 3], [3, 2, 1]), -1)
+        self.assertEqual(track.rank_correlation([1, 2, 3], [5, 5, 5]), 0)
+
+    def test_judges_a_ranking(self):
+        # Security n returns n percent, and a higher number has a higher score.
+        bars = {
+            str(n): {day: (100.0, 100.0 + n) for day in self.DAYS} for n in range(1, 13)
+        }
+        scores = {str(n): float(n) for n in range(1, 13)}
+        records = [
+            self.record("2026-05-01", "2026-05-02T00:00:00Z", scores),
+            self.record("2026-05-06", "2026-05-07T00:00:00Z", {s: -v for s, v in scores.items()}),
+            self.record("2026-05-08", "2026-05-09T00:00:00Z", scores),  # Not traded yet.
+        ]
+        first, second = track.judge(records, self.market(bars), 3)
+        self.assertEqual((first.start, first.days, second.start, second.days), (1, 3, 4, 2))
+        self.assertAlmostEqual(first.correlation, 1)
+        self.assertAlmostEqual(first.excess, 0.075 - 0.065)  # 3 to 12 against 1 to 12.
+        self.assertAlmostEqual(second.correlation, -1)
+        self.assertAlmostEqual(second.excess, 0.055 - 0.065)
+
+    @staticmethod
+    def results(*starts, days=5):
+        return [track.Result(None, s, days, 0.1 + s % 2 / 10, 0.01) for s in starts]
+
+    def test_separate_periods_do_not_overlap(self):
+        chosen = track.separate(self.results(3, 4, 7, 8, 12, 14), 5)
+        self.assertEqual([result.start for result in chosen], [3, 8, 14])
+        self.assertEqual(track.separate(self.results(3, days=4), 5), [])
+
+    def test_no_t_statistic_from_few_periods(self):
+        few, enough = (range(0, 5 * count, 5) for count in (11, 12))
+        self.assertNotIn("t-statistic", "".join(track.summary(self.results(*few), 5)))
+        self.assertIn("t-statistic", "".join(track.summary(self.results(*enough), 5)))
+        self.assertAlmostEqual(track.t_statistic([1, 2, 3]), 2 * 3**0.5)
+
+    def test_reads_what_the_daily_command_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            rank = root / "rank"
+            FakePrograms()(["engine", "rank", str(rank)], check=True)
+            (rank / "market" / "bars.csv").write_text(
+                "security_id,date,open,close\n1,2026-05-01,10,11\n1,2026-05-04,10,12\n", "utf-8"
+            )
+            (rank / "market" / "actions.csv").write_text(
+                "security_id,type,effective,value\n1,cash_dividend,2026-05-04,1\n", "utf-8"
+            )
+            daily.record(root / "history", rank, "", "2026-05-01", NOW, NOW)
+            (root / "history" / "tmpunfinished").mkdir()
+            records = track.read_records(root / "history")
+            kept = self.record("2026-05-01", "2026-05-02T12:00:00Z", {"1": 60.0})
+            self.assertEqual(records, [kept])
+            text = track.describe(records, track.read_market(rank / "market"))
+            self.assertIn("counts from the next open", text)
+            (rank / "market" / "calendar.csv").write_text("date\n2026-05-01\n2026-05-04\n", "utf-8")
+            text = track.describe(records, track.read_market(rank / "market"))
+        self.assertIn("2026-05-04   1 of 21", text)
+        self.assertIn("Too early to say anything: 0 of at least 12", text)
+        self.assertNotIn("AAPL", text)
 
 
 if __name__ == "__main__":
