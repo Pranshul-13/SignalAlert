@@ -149,6 +149,8 @@ flowchart LR
 
 **News reader.** The same model rates news about 30 companies as good, bad or neutral. Its 10,839 ratings were compared with a person and with the market, by rules fixed before any price was seen. They fit the moves of the same day a little (rank correlation 0.045) and those of the next 5 days not at all. So news is shown beside a stock's score and never changes it. `docs/news-reader.md` has the results.
 
+**Track record.** The daily command saves each ranking before the next open. `python3 -m news_reader.track` compares the saved rankings with the returns that followed, by rules fixed before any result was seen. It gives no verdict before 12 separate periods of 21 trading days, about a year. [docs/track-record.md](docs/track-record.md) has the rules and the reasons.
+
 ## How it is checked
 
 All of these run in CI.

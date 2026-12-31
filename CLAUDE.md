@@ -50,6 +50,7 @@ python3 tests/filing_reader_test.py
 python3 -m news_reader.reaction   # Needs data/news, which the user downloads with their own keys.
 python3 tests/news_reader_test.py
 python3 -m news_reader.daily --no-rating   # Updates the report. Downloads Sharadar and Alpaca data.
+python3 -m news_reader.track      # Compares the rankings in out/history with later returns.
 
 # Format, as CI checks it
 git ls-files '*.cpp' '*.hpp' | xargs clang-format-18 -i
@@ -87,7 +88,7 @@ CSV files -> reference/backtest.py repeats the run and compares
 
 - Never ask for, print or store a cloud key. The user runs paid models on their own computer.
 - In the filing reader, develop prompts and rules on the `dev` split only. Score the `test` split once, when they are final, and report that number.
-- Don't change the news prompt because of the 120 articles that a person rated, or the rules in `news_reader/reaction.py` because of its results.
+- Don't change the news prompt because of the 120 articles that a person rated, or the rules in `news_reader/reaction.py` because of its results. The same holds for the rules of the track record in `docs/track-record.md`.
 - Every row that can become public later than the date it describes has a `known_at`. Never infer availability from `date`, `effective` or `period_end`.
 - Never pass `PointInTimeStore`, `MarketData` or a delisting date to a scorer. A delisting reaches a strategy only as an announced corporate action.
 - Key everything by `SecurityId`. Tickers are renamed and reused.
