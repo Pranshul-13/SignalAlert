@@ -504,6 +504,42 @@ class Report(unittest.TestCase):
         found = self.news(*(("good", i, f"2026-05-{day:02}T00:00:00Z") for i, day in days))
         self.assertEqual([r["headline"] for r in found["shown"]], ["Item 3", "Item 2", "Item 1"])
 
+    def stories(self, *rows):
+        """What is left of (effect, importance, day, headline) rows."""
+        ratings = [
+            {"id": str(n), "company": "AAPL", "effect": e, "importance": i,
+             "known_at": f"2026-05-{day:02}T00:00:00Z"}
+            for n, (e, i, day, _) in enumerate(rows)
+        ]  # fmt: skip
+        articles = [{"id": str(n), "headline": row[3]} for n, row in enumerate(rows)]
+        found = report.recent_news(ratings, articles, self.UNTIL)["AAPL"]
+        return sum(found["count"].values()), [row["headline"] for row in found["shown"]]
+
+    def test_a_story_counts_once(self):
+        first = "Apple wins large order from airline"
+        second = "Apple Wins A Large Order From Major Airline"
+        count, shown = self.stories(("good", 1, 10, first), ("good", 2, 9, second))
+        self.assertEqual((count, shown), (1, [second]))  # The more important one stays.
+        count, shown = self.stories(("neutral", 1, 10, first), ("neutral", 1, 10, first))
+        self.assertEqual((count, shown), (1, []))
+
+    def test_different_news_stays(self):
+        order = "Apple wins large order from airline"
+        for other in (
+            ("bad", 1, 10, "Apple loses large order from airline"),  # Rated the other way.
+            ("good", 1, 14, order + " again"),  # Days later.
+            ("good", 1, 10, "Apple opens new store in Madrid"),
+        ):
+            self.assertEqual(self.stories(("good", 1, 10, order), other)[0], 2, other)
+        targets = [("UBS", 250), ("Citi", 260)]
+        rows = (("good", 1, 10, f"{bank} raises Apple price target to ${n}") for bank, n in targets)
+        self.assertEqual(self.stories(*rows)[0], 2)
+
+    def test_the_same_headline_counts_once_however_it_was_rated(self):
+        text = "Apple changes its plans"
+        count, shown = self.stories(("good", 1, 10, text), ("bad", 2, 10, text))
+        self.assertEqual((count, shown), (1, [text]))
+
     def test_the_page(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
@@ -638,7 +674,7 @@ class Daily(unittest.TestCase):
         self.update(FakeSource(article(1)))
         kept = self.root / "out" / "history" / "2026-05-01" / "report.html"
         first = kept.read_text("utf-8")
-        page = self.update(FakeSource(article(1), article(2)))
+        page = self.update(FakeSource(article(1), article(2, headline="another")))
         self.assertNotEqual(page, first)
         self.assertEqual(kept.read_text("utf-8"), first)
 

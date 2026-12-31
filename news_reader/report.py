@@ -12,12 +12,19 @@ import collections
 import csv
 import datetime
 import html
+import re
 from pathlib import Path
 
 from news_reader import alpaca, rating
 
 DAYS_OF_NEWS = 14
 HEADLINES = 3
+# Two ratings of a company tell the same story if their headlines are the same, or if they rate it
+# the same way, came within DAYS_OF_A_STORY of each other and their headlines share SAME_STORY of
+# their words. The words of FILLER don't count.
+SAME_STORY = 0.6
+DAYS_OF_A_STORY = 3
+FILLER = frozenset("a an and are as at by for from in is it its of on s the to with".split())
 GROUPS = {
     "fundamentals": "Business",
     "momentum": "Trend",
@@ -50,6 +57,45 @@ def read_ranking(directory):
     return sorted(rows, key=lambda row: (-row["score"], row["ticker"])), last_day
 
 
+def words(headline):
+    return set(re.findall(r"\d+(?:[.,]\d+)*|[^\W\d_]+", headline.lower())) - FILLER
+
+
+def similar(first, second):
+    """Whether two headlines are alike enough to be one story.
+
+    Different figures mean different news, such as two analysts' price targets.
+    """
+    a, b = words(first), words(second)
+    if not a or not b:
+        return False
+    figures = [{word for word in found if word[0].isdigit()} for found in (a, b)]
+    if all(figures) and figures[0] != figures[1]:
+        return False
+    return len(a & b) / len(a | b) >= SAME_STORY
+
+
+def one_per_story(rows, headlines):
+    """The rows without repeats. Of each story, the one that comes first in `rows` stays."""
+    kept = []
+    for row in rows:
+        headline = headlines.get(row["id"], "")
+        known_at = alpaca.moment(row["known_at"])
+        repeated = any(
+            (headline and headline.lower() == headlines.get(other["id"], "").lower())
+            or (
+                row["effect"] == other["effect"]
+                and abs(known_at - alpaca.moment(other["known_at"]))
+                <= datetime.timedelta(days=DAYS_OF_A_STORY)
+                and similar(headline, headlines.get(other["id"], ""))
+            )
+            for other in kept
+        )
+        if not repeated:
+            kept.append(row)
+    return kept
+
+
 def recent_news(ratings, articles, until):
     """Per company: the news score, the number of each kind, and the news that matters most."""
     since = until - datetime.timedelta(days=DAYS_OF_NEWS)
@@ -60,21 +106,19 @@ def recent_news(ratings, articles, until):
             by_company[row["company"]].append(row)
     found = {}
     for company in alpaca.COMPANIES:
-        rows = by_company[company]
+        # The most important first, and the newest first among equals.
+        rows = sorted(by_company[company], key=lambda row: row["known_at"], reverse=True)
+        rows.sort(key=lambda row: -row["importance"])
+        rows = one_per_story(rows, headlines)
         weight = {
             effect: sum(row["importance"] for row in rows if row["effect"] == effect)
             for effect in rating.EFFECTS
         }
-        # The newest first, and then the most important first, which keeps that order among equals.
-        clear = sorted(rows, key=lambda row: row["known_at"], reverse=True)
-        clear = [row for row in clear if row["effect"] != "neutral"]
-        clear.sort(key=lambda row: -row["importance"])
-        shown, seen = [], set()
-        for row in clear:
-            headline = headlines.get(row["id"], "")
-            if headline and headline.lower() not in seen and len(shown) < HEADLINES:
-                seen.add(headline.lower())
-                shown.append(row | {"headline": headline})
+        shown = [
+            row | {"headline": headlines[row["id"]]}
+            for row in rows
+            if row["effect"] != "neutral" and headlines.get(row["id"])
+        ][:HEADLINES]
         found[company] = {
             "score": news_score(weight["good"], weight["bad"]),
             "count": collections.Counter(row["effect"] for row in rows),
@@ -178,7 +222,7 @@ td[data-l]::before{content:attr(data-l) " ";color:var(--soft)}}
 <h1>How the COMPANIES companies rank, with their news</h1>
 <p>Scores run from 0 to 100 and compare these companies with each other, using prices up to
 PRICE_DAY. News covers the NEWS_LENGTH days up to NEWS_DAY, rated by a language model:
-50 is balanced, and higher is better.</p>
+50 is balanced, and higher is better. A story with nearly the same headline counts once.</p>
 <p><b>The news does not change the score.</b> In our test, it did not predict the next 5 days'
 returns. This is a student project and not investment advice.</p>
 UNRATED

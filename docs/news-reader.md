@@ -64,6 +64,10 @@ python3 -m news_reader.daily --no-rating  # Needs only the Alpaca keys, and cost
 
 - It needs the `signalforge` program in `engine/` or `build/release/`, or `--engine PATH`. On
   Windows that is `signalforge.exe`, which the CI job `windows program` builds.
+- A story counts once on the page: ratings of a company that agree, came within 3 days and share
+  60% of the words of their headlines, or have the same headline. Different figures keep them
+  apart. This catches near repeats, not a story told in other words. It changes the News number,
+  never the ranking.
 - Only articles from the 14 days on the page are rated, and `--max-cost` (1 dollar) limits a run.
 - News and ratings go to `data/daily`, so `data/news` and the results above stay as they are.
 - The first ranking of each day of prices is kept in `out/history` and not overwritten. It is a
